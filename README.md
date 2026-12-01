@@ -126,8 +126,6 @@ bash "$(python -c 'import torque, pathlib; print(pathlib.Path(torque.__file__).p
 # needs: g++, python3-dev, portaudio19-dev
 ```
 
-Publishing to PyPI: see [docs/publishing.md](docs/publishing.md).
-
 ## Related work (peers)
 
 See [docs/compare.md](docs/compare.md) for related systems and when each is a better fit. Peers include ChucK, Extempore, Tidal/Strudel, SuperCollider, pyo, and Python `asyncio` (wall-clock concurrency — different job).

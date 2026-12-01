@@ -38,7 +38,7 @@ dependencies = []
 
 [project.optional-dependencies]
 # numpy helps some demo / analysis workflows; core package stays pure-stdlib.
-dev = ["numpy", "build", "twine", "pytest"]
+dev = ["numpy", "build", "pytest"]
 
 [project.urls]
 Homepage = "https://github.com/valid22/torq.py"
