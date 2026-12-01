@@ -22,11 +22,12 @@ try:
     from torque import _audio
 except ImportError as exc:
     raise ImportError(
-        "torque._audio is not built. From the repo root, run:\n"
-        "  bash torque/native/build_audio.sh\n"
-        "or: g++ -std=c++17 -O2 -shared -fPIC $(python3-config --includes) \\\n"
-        "      -Itorque/native/stk/include -o torque/_audio$(python3-config --extension-suffix) \\\n"
-        "      torque/native/audio.cpp torque/native/stk/src/*.cpp -lportaudio"
+        "torque._audio is not built. The pure-Python wheel ships sources only;\n"
+        "build the optional native extension after install:\n"
+        "  bash \"$(python -c 'import torque, pathlib; "
+        "print(pathlib.Path(torque.__file__).parent / \"native\" / \"build_audio.sh\")')\"\n"
+        "Needs g++, python3-dev, and portaudio19-dev (for live I/O).\n"
+        "From a git checkout you can instead run: bash torque/native/build_audio.sh"
     ) from exc
 
 

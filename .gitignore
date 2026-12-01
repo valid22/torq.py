@@ -14,8 +14,10 @@ build/
 htmlcov/
 .tox/
 .venv/
+.venv-build/
 venv/
 env/
+torqpy.egg-info/
 
 # Native / C++ build artifacts
 *.so

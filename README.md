@@ -10,15 +10,24 @@ torq.py advances `now` only when shreds yield a duration (or you `advance` / `ru
 | **PyPI** | `torqpy` |
 | **Import** | `import torque` |
 
-> **Status:** research package. PyPI project name reserved as `torqpy` (not uploaded yet). Local use: clone this repo, `pip install -e .`, then build the native audio extension.
+> **Status:** research package. PyPI name `torqpy` (first publish: pure-Python wheel; native audio is optional and built locally).
 
 ## Install
 
 ```bash
-pip install torqpy          # when published
-# today, from this repo:
+pip install torqpy
+# or from this repo:
 pip install -e .
-bash torque/native/build_audio.sh   # g++, python3-dev, portaudio19-dev
+```
+
+Timing and shreds work with no native build. Audio (`torque.audio`) needs the optional extension:
+
+```bash
+# after pip install — sources ship inside the package:
+bash "$(python -c 'import torque, pathlib; print(pathlib.Path(torque.__file__).parent / "native" / "build_audio.sh")')"
+# from a git checkout:
+bash torque/native/build_audio.sh
+# needs: g++, python3-dev, portaudio19-dev
 ```
 
 Then junnu can write:
@@ -107,12 +116,17 @@ Full surface: [docs/api.md](docs/api.md).
 | [docs/api.md](docs/api.md) | Public API |
 | [llms.txt](llms.txt) | Agent-oriented install & patterns |
 
-## Build (audio extension)
+## Build (optional audio extension)
+
+The published wheel is pure Python. Native sources (`torque/native/`, including vendored STK) are included so you can build `_audio` on the machine that will run audio:
 
 ```bash
-bash torque/native/build_audio.sh
+bash "$(python -c 'import torque, pathlib; print(pathlib.Path(torque.__file__).parent / "native" / "build_audio.sh")')"
+# or from a checkout: bash torque/native/build_audio.sh
 # needs: g++, python3-dev, portaudio19-dev
 ```
+
+Publishing to PyPI: see [docs/publishing.md](docs/publishing.md).
 
 ## Related work (peers)
 
