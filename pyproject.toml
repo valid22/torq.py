@@ -8,27 +8,65 @@ version = "0.1.0"
 description = "torq.py — strongly timed concurrent Python with an optional embedded audio graph"
 readme = "README.md"
 requires-python = ">=3.10"
-license = { text = "Apache-2.0" }
-authors = [{ name = "torq.py contributors" }]
-keywords = ["timing", "music", "audio", "shreds", "logical-clock"]
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [
+  { name = "Dote", email = "10195318+valid22@users.noreply.github.com" },
+]
+keywords = [
+  "timing",
+  "music",
+  "audio",
+  "shreds",
+  "logical-clock",
+  "strongly-timed",
+]
 classifiers = [
   "Development Status :: 3 - Alpha",
   "Intended Audience :: Developers",
-  "License :: OSI Approved :: Apache Software License",
+  "Operating System :: OS Independent",
   "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
   "Topic :: Multimedia :: Sound/Audio",
   "Topic :: Software Development :: Libraries",
 ]
-# Native extensions (torque._audio / torque._vm) are built separately:
-#   bash torque/native/build_audio.sh
 dependencies = []
 
 [project.optional-dependencies]
-dev = ["numpy"]
+# numpy helps some demo / analysis workflows; core package stays pure-stdlib.
+dev = ["numpy", "build", "pytest"]
+
+[project.urls]
+Homepage = "https://github.com/valid22/torq.py"
+Repository = "https://github.com/valid22/torq.py"
+Documentation = "https://github.com/valid22/torq.py#readme"
+Issues = "https://github.com/valid22/torq.py/issues"
+"Release notes" = "https://github.com/valid22/torq.py/releases"
+
+# First publish ships a pure-Python wheel. Optional native audio/VM extensions
+# are built after install from the included sources:
+#   bash "$(python -c 'import torque, pathlib; print(pathlib.Path(torque.__file__).parent / "native" / "build_audio.sh")')"
+# Needs: g++, python3-dev, portaudio19-dev (for live I/O). Offline render needs the same build.
+
+# include-package-data=false so MANIFEST.in can keep tests in the sdist
+# without also stuffing torque/tests into the wheel as package data.
+[tool.setuptools]
+include-package-data = false
 
 [tool.setuptools.packages.find]
 include = ["torque*"]
-exclude = ["torque.tests*", "torque.native*"]
+exclude = ["torque.tests*"]
 
 [tool.setuptools.package-data]
-torque = ["*.so", "py.typed"]
+torque = [
+  "native/*.cpp",
+  "native/*.sh",
+  "native/stk/LICENSE",
+  "native/stk/VENDOR.md",
+  "native/stk/include/*.h",
+  "native/stk/src/*.cpp",
+]

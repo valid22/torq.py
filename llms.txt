@@ -7,10 +7,11 @@ Strongly timed concurrent Python: logical musical time, shreds, optional embedde
 ## Install
 
 ```bash
-pip install torqpy                 # when published
-# from this repo today:
-pip install -e .
-bash torque/native/build_audio.sh  # g++, python3-dev, portaudio19-dev
+pip install torqpy
+# timing works without native; audio needs a local build of included sources:
+bash "$(python -c 'import torque, pathlib; print(pathlib.Path(torque.__file__).parent / "native" / "build_audio.sh")')"
+# from a git checkout: pip install -e . && bash torque/native/build_audio.sh
+# needs: g++, python3-dev, portaudio19-dev
 python3 -m unittest discover -s torque/tests
 ```
 
