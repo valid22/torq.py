@@ -1,0 +1,18 @@
+# Roadmap: broader UGen coverage
+
+**torq.py** keeps **one clock** (logical musical time + sample-accurate native graph). Coverage grows by adding first-party UGens and STK wrappers on that same graph — not by outsourcing audio to scsynth, pyo, or another server.
+
+## Layers
+
+1. **Timing language** (done) — `Time`/`Dur`, shreds, `~` / `await (~d)`, context `spork`/`now`.
+2. **First-party graph** (in progress) — oscillators, Noise, ADSR, LPF/HPF, Delay, Pan, Gain, stereo dac, offline render, optional PortAudio live.
+3. **Embedded STK** (started) — Clarinet, BlowBotl, Plucked tick inside torq.py’s sample loop. Add more physical models / FM / modal bars the same way.
+4. **Hard-RT profile** (later) — PREEMPT_RT / realtime audio thread; still no Python on the audio path.
+5. **Peer-class breadth** — match common unit-generator sets (more filters, reverb, grain, WVIn/analysis as needed) via first-party code where STK is thin, STK where models already exist.
+
+## Principles
+
+- torq.py owns scheduling and the sample clock.
+- Python shapes graphs and changes params at shred wake boundaries.
+- Native code renders; live I/O is optional and host-dependent.
+- Prefer embedding (STK today; DaisySP only if STK vendoring fails) over IPC synth servers.

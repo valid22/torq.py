@@ -1,0 +1,49 @@
+"""Examples module matches the documented flows."""
+
+import unittest
+
+from torque import Clock, Time, second
+from torque.examples import (
+    demo_wake_time,
+    run_metronome,
+    run_metronome_await,
+    run_pattern,
+    run_plus_shred,
+    run_spork_from_anywhere,
+    run_two_async_shreds,
+    run_two_shreds,
+)
+
+
+def _zero():
+    return Time(0)
+
+
+class ExamplesTest(unittest.TestCase):
+    def test_generator_and_async_metronome_match(self):
+        g = run_metronome(Clock())
+        a = run_metronome_await(Clock())
+        self.assertEqual(g, a)
+        self.assertEqual(len(g), 4)
+
+    def test_two_shreds_gen_and_async(self):
+        self.assertEqual(run_two_shreds(Clock()), run_two_async_shreds(Clock()))
+
+    def test_plus_pattern_spork_wake(self):
+        self.assertEqual(
+            run_plus_shred(Clock()),
+            [_zero(), _zero() + second],
+        )
+        self.assertEqual(
+            run_pattern(Clock()),
+            [_zero(), _zero() + second],
+        )
+        self.assertEqual(
+            run_spork_from_anywhere(Clock()),
+            [
+                ("junnu", _zero()),
+                ("Laddu", _zero()),
+                ("junnu", _zero() + second),
+            ],
+        )
+        self.assertEqual(demo_wake_time(), _zero() + 2 * second)

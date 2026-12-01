@@ -1,0 +1,54 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+dist/
+build/
+*.egg
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.tox/
+.venv/
+venv/
+env/
+
+# Native / C++ build artifacts
+*.so
+*.o
+*.a
+*.dylib
+*.dll
+*.obj
+*.lib
+*.exp
+*.pdb
+*.dSYM/
+torque/_audio*.so
+torque/_vm*.so
+
+# Audio / demo outputs
+*.wav
+*.aiff
+*.flac
+*.mp3
+*.ogg
+
+# Editor / OS
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Agent / project-store junk (never commit)
+internal/
+preferences.md
+artifacts/
+.cursor/
+notes.md

@@ -1,0 +1,511 @@
+"""Sample-accurate UGens on Torque's logical clock.
+
+ChucK's ``=>`` is not valid Python. Connections use ``>>`` (and ``.to()``)::
+
+    osc >> pan >> dac
+
+The native graph (``torque._audio``) owns sample rendering. Offline mono and
+stereo render always work. Live PortAudio output works when a device exists;
+``has_output_device()`` reports availability.
+"""
+
+from __future__ import annotations
+
+import wave
+from array import array
+from fractions import Fraction
+from pathlib import Path
+
+from torque.types import Dur, Time
+
+try:
+    from torque import _audio
+except ImportError as exc:
+    raise ImportError(
+        "torque._audio is not built. From the repo root, run:\n"
+        "  bash torque/native/build_audio.sh\n"
+        "or: g++ -std=c++17 -O2 -shared -fPIC $(python3-config --includes) \\\n"
+        "      -Itorque/native/stk/include -o torque/_audio$(python3-config --extension-suffix) \\\n"
+        "      torque/native/audio.cpp torque/native/stk/src/*.cpp -lportaudio"
+    ) from exc
+
+
+def _as_float(value, what: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float, Fraction)):
+        raise TypeError(f"cannot set {what} to {type(value).__name__}")
+    return float(value)
+
+
+class UGen:
+    """One node in an ``AudioEngine`` graph."""
+
+    __slots__ = ("engine", "id")
+
+    def __init__(self, engine: "AudioEngine", node_id: int):
+        self.engine = engine
+        self.id = node_id
+
+    def __rshift__(self, other: "UGen") -> "UGen":
+        if not isinstance(other, UGen):
+            return NotImplemented
+        if other.engine is not self.engine:
+            raise TypeError("cannot connect ugens from different engines")
+        self.engine.connect(self, other)
+        return other
+
+    def to(self, other: "UGen") -> "UGen":
+        return self >> other
+
+    def __repr__(self):
+        return f"{type(self).__name__}(id={self.id})"
+
+
+class _Osc(UGen):
+    @property
+    def freq(self) -> float:
+        return self.engine._raw.get_freq(self.id)
+
+    @freq.setter
+    def freq(self, value):
+        self.engine._raw.set_freq(self.id, _as_float(value, "freq"))
+
+
+class SinOsc(_Osc):
+    def __init__(self, engine: "AudioEngine", freq: float = 440.0):
+        super().__init__(engine, engine._raw.sinosc(_as_float(freq, "freq")))
+
+
+class TriOsc(_Osc):
+    def __init__(self, engine: "AudioEngine", freq: float = 440.0):
+        super().__init__(engine, engine._raw.triosc(_as_float(freq, "freq")))
+
+
+class SawOsc(_Osc):
+    def __init__(self, engine: "AudioEngine", freq: float = 440.0):
+        super().__init__(engine, engine._raw.sawosc(_as_float(freq, "freq")))
+
+
+class SqrOsc(_Osc):
+    def __init__(self, engine: "AudioEngine", freq: float = 440.0, width: float = 0.5):
+        super().__init__(engine, engine._raw.sqrosc(_as_float(freq, "freq")))
+        self.width = width
+
+    @property
+    def width(self) -> float:
+        return self.engine._raw.get_width(self.id)
+
+    @width.setter
+    def width(self, value):
+        self.engine._raw.set_width(self.id, _as_float(value, "width"))
+
+
+class Noise(UGen):
+    def __init__(self, engine: "AudioEngine"):
+        super().__init__(engine, engine._raw.noise())
+
+
+class Gain(UGen):
+    def __init__(self, engine: "AudioEngine", gain: float = 1.0):
+        super().__init__(engine, engine._raw.gain(_as_float(gain, "gain")))
+
+    @property
+    def gain(self) -> float:
+        return self.engine._raw.get_gain(self.id)
+
+    @gain.setter
+    def gain(self, value):
+        self.engine._raw.set_gain(self.id, _as_float(value, "gain"))
+
+
+class ADSR(UGen):
+    def __init__(
+        self,
+        engine: "AudioEngine",
+        attack: float = 0.01,
+        decay: float = 0.1,
+        sustain: float = 0.5,
+        release: float = 0.2,
+    ):
+        node_id = engine._raw.adsr(
+            _as_float(attack, "attack"),
+            _as_float(decay, "decay"),
+            _as_float(sustain, "sustain"),
+            _as_float(release, "release"),
+        )
+        super().__init__(engine, node_id)
+
+    def keyOn(self) -> None:
+        self.engine._raw.key_on(self.id)
+
+    def keyOff(self) -> None:
+        self.engine._raw.key_off(self.id)
+
+    def key_on(self) -> None:
+        self.keyOn()
+
+    def key_off(self) -> None:
+        self.keyOff()
+
+    @property
+    def value(self) -> float:
+        return self.engine._raw.env_level(self.id)
+
+    def set(self, attack, decay, sustain, release) -> None:
+        self.engine._raw.set_adsr(
+            self.id,
+            _as_float(attack, "attack"),
+            _as_float(decay, "decay"),
+            _as_float(sustain, "sustain"),
+            _as_float(release, "release"),
+        )
+
+    def get(self):
+        return self.engine._raw.get_adsr(self.id)
+
+
+class _Filter(UGen):
+    @property
+    def freq(self) -> float:
+        return self.engine._raw.get_freq(self.id)
+
+    @freq.setter
+    def freq(self, value):
+        self.engine._raw.set_freq(self.id, _as_float(value, "freq"))
+
+
+class LPF(_Filter):
+    def __init__(self, engine: "AudioEngine", freq: float = 1000.0):
+        super().__init__(engine, engine._raw.lpf(_as_float(freq, "freq")))
+
+
+class HPF(_Filter):
+    def __init__(self, engine: "AudioEngine", freq: float = 1000.0):
+        super().__init__(engine, engine._raw.hpf(_as_float(freq, "freq")))
+
+
+class Delay(UGen):
+    def __init__(
+        self,
+        engine: "AudioEngine",
+        max_delay: float = 1.0,
+        delay: float = 0.25,
+        mix: float = 0.3,
+        feedback: float = 0.0,
+    ):
+        node_id = engine._raw.delay(
+            _as_float(max_delay, "max_delay"),
+            _as_float(delay, "delay"),
+            _as_float(mix, "mix"),
+            _as_float(feedback, "feedback"),
+        )
+        super().__init__(engine, node_id)
+
+    @property
+    def delay(self) -> float:
+        return self.engine._raw.get_delay(self.id)
+
+    @delay.setter
+    def delay(self, value):
+        self.engine._raw.set_delay(self.id, _as_float(value, "delay"))
+
+    @property
+    def mix(self) -> float:
+        return self.engine._raw.get_mix(self.id)
+
+    @mix.setter
+    def mix(self, value):
+        self.engine._raw.set_mix(self.id, _as_float(value, "mix"))
+
+    @property
+    def feedback(self) -> float:
+        return self.engine._raw.get_feedback(self.id)
+
+    @feedback.setter
+    def feedback(self, value):
+        self.engine._raw.set_feedback(self.id, _as_float(value, "feedback"))
+
+
+class Pan(UGen):
+    """Constant-power pan. ``pan`` in [-1, 1] (left .. right)."""
+
+    def __init__(self, engine: "AudioEngine", pan: float = 0.0):
+        super().__init__(engine, engine._raw.pan(_as_float(pan, "pan")))
+
+    @property
+    def pan(self) -> float:
+        return self.engine._raw.get_pan(self.id)
+
+    @pan.setter
+    def pan(self, value):
+        self.engine._raw.set_pan(self.id, _as_float(value, "pan"))
+
+
+class _StkInstrument(UGen):
+    """STK instrument wrapped as a Torque source UGen (Torque owns the clock)."""
+
+    @property
+    def freq(self) -> float:
+        return self.engine._raw.get_freq(self.id)
+
+    @freq.setter
+    def freq(self, value):
+        self.engine._raw.set_freq(self.id, _as_float(value, "freq"))
+
+    def noteOn(self, amplitude: float = 0.5) -> None:
+        self.engine._raw.note_on(self.id, _as_float(amplitude, "amplitude"))
+
+    def noteOff(self, amplitude: float = 0.5) -> None:
+        self.engine._raw.note_off(self.id, _as_float(amplitude, "amplitude"))
+
+    def note_on(self, amplitude: float = 0.5) -> None:
+        self.noteOn(amplitude)
+
+    def note_off(self, amplitude: float = 0.5) -> None:
+        self.noteOff(amplitude)
+
+
+class Clarinet(_StkInstrument):
+    def __init__(self, engine: "AudioEngine", freq: float = 220.0):
+        super().__init__(engine, engine._raw.clarinet(_as_float(freq, "freq")))
+
+
+class BlowBotl(_StkInstrument):
+    def __init__(self, engine: "AudioEngine", freq: float = 220.0):
+        super().__init__(engine, engine._raw.blowbotl(_as_float(freq, "freq")))
+
+
+class Plucked(_StkInstrument):
+    def __init__(self, engine: "AudioEngine", freq: float = 220.0):
+        super().__init__(engine, engine._raw.plucked(_as_float(freq, "freq")))
+
+
+def _reshape_render(raw: bytes, n_samples: int, channels: int):
+    try:
+        import numpy as np
+    except ImportError:
+        mv = memoryview(raw).cast("f")
+        if channels == 1:
+            return mv
+        return mv  # interleaved; caller can interpret
+    arr = np.frombuffer(raw, dtype=np.float32).copy()
+    if channels == 1:
+        return arr
+    return arr.reshape(n_samples, 2)
+
+
+class AudioEngine:
+    """Offline (and optional live) mono/stereo graph at a fixed sample rate."""
+
+    def __init__(self, sample_rate: int = 48000, channels: int = 1):
+        if channels not in (1, 2):
+            raise ValueError("channels must be 1 or 2")
+        self._raw = _audio.Engine(sample_rate, channels)
+        self.dac = UGen(self, self._raw.dac_id())
+        self.blackhole = UGen(self, self._raw.blackhole_id())
+
+    @property
+    def sample_rate(self) -> int:
+        return self._raw.sample_rate()
+
+    @property
+    def channels(self) -> int:
+        return self._raw.channels()
+
+    @property
+    def now_samples(self) -> int:
+        return self._raw.now_samples()
+
+    def SinOsc(self, freq: float = 440.0) -> SinOsc:
+        return SinOsc(self, freq)
+
+    def TriOsc(self, freq: float = 440.0) -> TriOsc:
+        return TriOsc(self, freq)
+
+    def SawOsc(self, freq: float = 440.0) -> SawOsc:
+        return SawOsc(self, freq)
+
+    def SqrOsc(self, freq: float = 440.0, width: float = 0.5) -> SqrOsc:
+        return SqrOsc(self, freq, width)
+
+    def Noise(self) -> Noise:
+        return Noise(self)
+
+    def Gain(self, gain: float = 1.0) -> Gain:
+        return Gain(self, gain)
+
+    def ADSR(
+        self,
+        attack: float = 0.01,
+        decay: float = 0.1,
+        sustain: float = 0.5,
+        release: float = 0.2,
+    ) -> ADSR:
+        return ADSR(self, attack, decay, sustain, release)
+
+    def LPF(self, freq: float = 1000.0) -> LPF:
+        return LPF(self, freq)
+
+    def HPF(self, freq: float = 1000.0) -> HPF:
+        return HPF(self, freq)
+
+    def Delay(
+        self,
+        max_delay: float = 1.0,
+        delay: float = 0.25,
+        mix: float = 0.3,
+        feedback: float = 0.0,
+    ) -> Delay:
+        return Delay(self, max_delay, delay, mix, feedback)
+
+    def Pan(self, pan: float = 0.0) -> Pan:
+        return Pan(self, pan)
+
+    def Clarinet(self, freq: float = 220.0) -> Clarinet:
+        return Clarinet(self, freq)
+
+    def BlowBotl(self, freq: float = 220.0) -> BlowBotl:
+        return BlowBotl(self, freq)
+
+    def Plucked(self, freq: float = 220.0) -> Plucked:
+        return Plucked(self, freq)
+
+    def connect(self, src: UGen, dst: UGen) -> None:
+        if src.engine is not self or dst.engine is not self:
+            raise TypeError("cannot connect ugens from different engines")
+        self._raw.connect(src.id, dst.id)
+
+    def render(self, n_samples: int):
+        """Render ``n_samples``. Mono → shape ``(N,)``; stereo → ``(N, 2)``."""
+        if not isinstance(n_samples, int) or isinstance(n_samples, bool) or n_samples < 0:
+            raise TypeError("cannot render a non-integer sample count")
+        raw = self._raw.render(n_samples)
+        return _reshape_render(raw, n_samples, self.channels)
+
+    def render_dur(self, dur: Dur):
+        if not isinstance(dur, Dur):
+            raise TypeError("cannot render a non-dur")
+        if dur.seconds < 0:
+            raise TypeError("cannot render a negative duration")
+        count = dur.seconds * self.sample_rate
+        if count.denominator != 1:
+            raise TypeError("cannot render a duration that is not an integer number of samples")
+        return self.render(count.numerator)
+
+    def render_while(self, clock, until: Time):
+        """Interleave shred wakes with offline sample rendering up to ``until``."""
+        return self._drive_while(clock, until, play=False)
+
+    def play_while(self, clock, until: Time):
+        """Like ``render_while``, but stream blocks to PortAudio.
+
+        Musical time still advances only by shred yields / ``until``. Waiting
+        on the sound card is a device I/O wait, not a musical sleep.
+        """
+        self._drive_while(clock, until, play=True)
+
+    def _drive_while(self, clock, until: Time, play: bool):
+        if not isinstance(until, Time):
+            raise TypeError("cannot render until a non-time")
+        if clock.sample_rate != self.sample_rate:
+            raise TypeError("clock and audio engine sample rates must match")
+        if until < clock.now:
+            raise TypeError("cannot render until a time before now")
+
+        chunks = []
+        if play:
+            self.start()
+        try:
+            while clock.now < until:
+                wake = clock.next_wake
+                target = until if wake is None or wake > until else wake
+                n = self._samples_between(clock.now, target)
+                if n > 0:
+                    if play:
+                        self._raw.play(n)
+                    else:
+                        chunks.append(self.render(n))
+                clock.run(until=target)
+                expected = self._time_samples(clock.now)
+                if self.now_samples != expected:
+                    raise RuntimeError("audio engine and clock sample positions drifted")
+                if wake is None:
+                    break
+        finally:
+            if play:
+                self.stop()
+
+        if play:
+            return None
+        if not chunks:
+            return self.render(0)
+        try:
+            import numpy as np
+            return np.concatenate(chunks, axis=0)
+        except ImportError:
+            total = b"".join(c.tobytes() if hasattr(c, "tobytes") else bytes(c) for c in chunks)
+            return memoryview(total).cast("f")
+
+    def has_output_device(self) -> bool:
+        return bool(self._raw.has_output_device())
+
+    def start(self) -> None:
+        """Open/start the PortAudio output stream."""
+        self._raw.start()
+
+    def stop(self) -> None:
+        """Stop/close the PortAudio output stream."""
+        self._raw.stop()
+
+    def play(self, n_samples: int) -> None:
+        """Render ``n_samples`` and write them to the live device (blocking)."""
+        if not isinstance(n_samples, int) or isinstance(n_samples, bool) or n_samples < 0:
+            raise TypeError("cannot play a non-integer sample count")
+        self._raw.play(n_samples)
+
+    def _time_samples(self, instant: Time) -> int:
+        count = instant.seconds * self.sample_rate
+        if count.denominator != 1:
+            raise TypeError("time is not an integer number of samples at this rate")
+        return int(count.numerator)
+
+    def _samples_between(self, start: Time, end: Time) -> int:
+        return self._time_samples(end) - self._time_samples(start)
+
+
+def write_wav(path, samples, sample_rate: int = 48000) -> Path:
+    """Write mono ``(N,)`` or stereo ``(N, 2)`` float samples to 16-bit PCM WAV."""
+    path = Path(path)
+    try:
+        import numpy as np
+        data = np.asarray(samples, dtype=np.float32)
+        if data.ndim == 1:
+            channels = 1
+            flat = data
+        elif data.ndim == 2 and data.shape[1] == 2:
+            channels = 2
+            flat = data.reshape(-1)
+        else:
+            raise ValueError("samples must be shape (N,) or (N, 2)")
+        clipped = np.clip(flat, -1.0, 1.0)
+        pcm = (clipped * 32767.0).astype("<i2")
+        frames = pcm.tobytes()
+    except ImportError:
+        mv = memoryview(samples).cast("f")
+        channels = 1
+        pcm = array("h", (max(-32767, min(32767, int(s * 32767.0))) for s in mv))
+        frames = pcm.tobytes()
+    with wave.open(str(path), "wb") as wf:
+        wf.setnchannels(channels)
+        wf.setsampwidth(2)
+        wf.setframerate(sample_rate)
+        wf.writeframes(frames)
+    return path
+
+
+def has_output_device() -> bool:
+    """True when PortAudio reports a default output device."""
+    eng = AudioEngine(48000, 1)
+    try:
+        return eng.has_output_device()
+    finally:
+        eng.stop()

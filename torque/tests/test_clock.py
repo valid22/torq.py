@@ -1,0 +1,251 @@
+"""Logical clock: type of advance, metronome, and deterministic shred order."""
+
+import sys
+import time
+import unittest
+from pathlib import Path
+
+from torque import Clock, Time, minute, ms, samp, second
+from torque.examples import run_metronome, run_two_shreds
+
+
+def _zero():
+    return Time(0)
+
+
+class ClockTest(unittest.TestCase):
+    def test_now_starts_at_zero_and_samp_is_exact(self):
+        clock = Clock()
+        self.assertEqual(clock.now, _zero())
+        self.assertEqual(clock.sample_rate, 48000)
+        self.assertEqual(clock.samp, samp)
+        self.assertEqual(clock.second, second)
+        self.assertEqual(clock.ms, ms)
+        self.assertEqual(clock.minute, minute)
+        self.assertEqual(48000 * clock.samp, second)
+        odd = Clock(sample_rate=44100)
+        self.assertEqual(44100 * odd.samp, second)
+        self.assertEqual(ms / odd.samp, __import__("fractions").Fraction(441, 10))
+        odd.advance(ms)
+        self.assertEqual(odd.now, _zero() + ms)
+        odd.advance(1000 * odd.samp)
+        self.assertEqual(odd.now, _zero() + ms + 1000 * odd.samp)
+
+    def test_metronome_example(self):
+        clock = Clock()
+        hits = run_metronome(clock)
+        self.assertEqual(
+            hits,
+            [
+                _zero(),
+                _zero() + 500 * ms,
+                _zero() + second,
+                _zero() + 1500 * ms,
+            ],
+        )
+        self.assertEqual(clock.now - hits[0], 2 * second)
+
+    def test_two_shreds_wake_together_in_creation_order(self):
+        clock = Clock()
+        log = run_two_shreds(clock)
+        self.assertEqual(
+            log,
+            [
+                ("junnu", _zero()),
+                ("Laddu", _zero()),
+                ("junnu", _zero() + second),
+                ("Laddu", _zero() + second),
+            ],
+        )
+        self.assertEqual(clock.now, _zero() + 2 * second)
+
+    def test_same_wake_keeps_creation_order_when_scheduled_later(self):
+        clock = Clock()
+        log = []
+
+        def a():
+            yield 2 * second
+            log.append("a")
+
+        def b():
+            yield second
+            yield second
+            log.append("b")
+
+        def c():
+            yield 2 * second
+            log.append("c")
+
+        first = clock.spork(a())
+        second_shred = clock.spork(b())
+        third = clock.spork(c())
+        self.assertEqual((first.index, second_shred.index, third.index), (0, 1, 2))
+        clock.run(until=_zero() + 2 * second)
+        self.assertEqual(log, ["a", "b", "c"])
+        self.assertEqual(clock.now, _zero() + 2 * second)
+
+    def test_zero_yield_does_not_cut_in_front(self):
+        clock = Clock()
+        log = []
+
+        def a():
+            log.append("a1")
+            yield 0 * second
+            log.append("a2")
+            yield 0 * second
+            log.append("a3")
+
+        def b():
+            log.append("b1")
+            yield 0 * second
+            log.append("b2")
+
+        clock.spork(a())
+        clock.spork(b())
+        clock.run()
+        self.assertEqual(log, ["a1", "b1", "a2", "b2", "a3"])
+        self.assertEqual(clock.now, _zero())
+
+    def test_advance_from_shred_matches_yield(self):
+        clock = Clock()
+        log = []
+
+        def low():
+            log.append(("low", clock.now))
+            clock.advance(second)
+            log.append(("low", clock.now))
+            if False:
+                yield second
+
+        def high():
+            log.append(("high", clock.now))
+            clock.advance(second)
+            log.append(("high", clock.now))
+            if False:
+                yield second
+
+        clock.spork(low())
+        clock.spork(high())
+        clock.run()
+        self.assertEqual(
+            log,
+            [
+                ("low", _zero()),
+                ("high", _zero()),
+                ("low", _zero() + second),
+                ("high", _zero() + second),
+            ],
+        )
+
+    def test_zero_advance_waits_behind_shreds_already_waiting(self):
+        clock = Clock()
+        log = []
+
+        def a():
+            log.append("a1")
+            clock.advance(0 * second)
+            log.append("a2")
+            if False:
+                yield second
+
+        def b():
+            log.append("b")
+            yield second
+
+        clock.spork(a())
+        clock.spork(b())
+        clock.run(until=_zero())
+        self.assertEqual(log, ["a1", "b", "a2"])
+        self.assertEqual(clock.now, _zero())
+
+    def test_run_until_includes_the_boundary_and_advance_matches(self):
+        def collect(drive):
+            clock = Clock()
+            seen = []
+
+            def beat():
+                while True:
+                    seen.append(clock.now)
+                    yield second
+
+            clock.spork(beat())
+            drive(clock)
+            return seen, clock.now
+
+        until_seen, until_now = collect(lambda clock: clock.run(until=_zero() + 2 * second))
+        advance_seen, advance_now = collect(lambda clock: clock.advance(2 * second))
+        expected = [_zero(), _zero() + second, _zero() + 2 * second]
+        self.assertEqual(until_seen, expected)
+        self.assertEqual(advance_seen, expected)
+        self.assertEqual(until_now, _zero() + 2 * second)
+        self.assertEqual(advance_now, _zero() + 2 * second)
+
+    def test_illegal_control(self):
+        clock = Clock()
+
+        def bad_yield():
+            yield 1
+
+        clock.spork(bad_yield())
+        with self.assertRaisesRegex(TypeError, "yield"):
+            clock.run()
+
+        clock = Clock()
+
+        def bad_negative():
+            yield ms - second
+
+        clock.spork(bad_negative())
+        with self.assertRaisesRegex(TypeError, "advance"):
+            clock.run()
+
+        clock = Clock()
+        with self.assertRaisesRegex(TypeError, "advance"):
+            clock.advance(-second)
+        with self.assertRaisesRegex(TypeError, "advance"):
+            clock.advance(1)
+        with self.assertRaisesRegex(TypeError, "spork"):
+            clock.spork(lambda: None)
+        with self.assertRaisesRegex(TypeError, "run"):
+            clock.run(until=second)
+
+    def test_two_runs_match(self):
+        self.assertEqual(run_two_shreds(Clock()), run_two_shreds(Clock()))
+
+    def test_no_wall_clock(self):
+        root = Path(__file__).resolve().parents[1]
+        source = "\n".join(
+            path.read_text() for path in root.glob("*.py")
+        )
+        self.assertNotIn("import time", source)
+        self.assertNotIn("time.sleep", source)
+        self.assertNotIn("time.time", source)
+
+        def called_from_library():
+            frame = sys._getframe()
+            while frame is not None:
+                filename = frame.f_code.co_filename.replace("\\", "/")
+                if "/torque/" in filename and "/tests/" not in filename:
+                    return filename
+                frame = frame.f_back
+            return None
+
+        def guard(real):
+            def wrapped(*args, **kwargs):
+                filename = called_from_library()
+                if filename is not None:
+                    raise AssertionError(f"wall clock used from {filename}")
+                return real(*args, **kwargs)
+
+            return wrapped
+
+        real_sleep, real_time = time.sleep, time.time
+        time.sleep = guard(real_sleep)
+        time.time = guard(real_time)
+        try:
+            clock = Clock()
+            run_metronome(clock)
+            clock.advance(second)
+        finally:
+            time.sleep = real_sleep
+            time.time = real_time

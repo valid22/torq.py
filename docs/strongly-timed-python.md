@@ -1,0 +1,220 @@
+# Strongly timed Python
+
+**torq.py**’s timing model in ordinary Python: no new syntax and no parser. Durations are values, `now` is logical time, and concurrent shreds interleave only when they yield a duration. When junnu yields, Laddu waits his turn. (Peers with similar strong-timing ideas are listed in [compare.md](./compare.md).)
+
+The importable package is `torque` (`pip install torqpy` when published), source and tests under this repo’s `torque/` directory. It does not sleep on the wall clock. This document does not move that core into C++. The Python types and the scheduler tests remain the proof of the semantics.
+
+## Type rules
+
+`Time` and `Dur` are distinct types. Each one stores a rational count of seconds (`fractions.Fraction`). Wake times compare exactly, with no binary-float drift.
+
+| Expression | Result |
+| --- | --- |
+| `time + dur`, `dur + time` | `Time` |
+| `time - dur` | `Time` |
+| `time - time` | `Dur` |
+| `dur + dur`, `dur - dur` | `Dur` |
+| `dur * number`, `number * dur`, `dur / number` | `Dur` |
+| `dur / dur` | `Fraction` |
+
+A `Clock` has an integer sample rate `R` (default 48000). On that clock, `samp` is exactly one sample:
+
+- `clock.samp == second / R`
+- `clock.second == second`
+- `clock.ms == second / 1000`
+- `clock.minute == 60 * second`
+
+`second`, `ms`, and `minute` do not depend on the rate. `R * clock.samp == second` exactly, so a sample is an exact duration. Advancing by `n * clock.samp` lands on sample `n`. A duration such as `ms` at 44100 Hz can fall between samples; the rational value stays exact, and ordering still does not drift.
+
+Module-level `samp` is one sample at 48000 Hz, matching `Clock()` with no arguments. Pair a clock with its own `clock.samp` when the rate is not 48000.
+
+Illegal mixes raise `TypeError` and name the operation. That includes `time + time`, `time * number`, comparing a `Time` with a `Dur`, yielding a non-`Dur`, and advancing by a negative duration. Logical time does not run backward.
+
+## `now` and shreds
+
+`Clock.now` is a `Time`. It starts at zero. It is not the wall clock. The scheduler never calls `time.sleep` and never reads `time.time`. The program moves `now` by yielding a `Dur` from a shred, or by calling `Clock.advance`.
+
+A shred is a generator. `Clock.spork` starts it and assigns a creation index, increasing by one for each call. The shred runs until it yields a `Dur` or returns. The yield schedules its next wake at `now + dur`.
+
+The waiting shred with the earliest wake time runs next. When two shreds wake at the same time, the smaller creation index runs first. That tie-break is stable for the life of the clock — if junnu was sporked before Laddu, junnu runs first at a shared wake. A shred that yields a zero duration is placed after the other shreds already waiting at this `now`, so it does not cut in front of them.
+
+`Clock.run()` runs until every shred has finished. `Clock.run(until=t)` runs every shred whose wake time is at or before the `Time` `t`, then leaves `now` at `t`. `Clock.advance(dur)` moves `now` forward by that `Dur` and runs every shred that comes due on the way. All three follow the same queue, so the trace depends on spork order and yielded durations, not on which form advanced the clock.
+
+## Public API
+
+```python
+from torque import Clock, Time, Dur, second, ms, samp, minute
+
+clock = Clock(sample_rate=48_000)   # now is Time zero; second == 48_000 * clock.samp
+
+def every_second():
+    while True:
+        yield second
+
+clock.spork(every_second())
+clock.run(until=clock.now + 4 * second)   # target is a Time
+clock.advance(second)                      # imperative advance from ordinary code
+```
+
+`yield second` and `clock.advance(second)` are the same logical step. Inside a shred, prefer `yield`. `advance` is the call from ordinary code, or from a shred when you want the clock object to perform the step.
+
+## Examples
+
+Metronome. Four beats, half a second apart. The clock finishes at two seconds because each beat yields before the next, and the last yield is the last thing the shred does. Nothing sleeps.
+
+```python
+hits = []
+
+def junnu_metro():
+    for _ in range(4):
+        hits.append(clock.now)
+        yield 500 * ms
+
+clock = Clock()
+clock.spork(junnu_metro())
+clock.run()
+# hits: 0, 500 ms, 1 second, 1500 ms
+# clock.now - hits[0] == 2 * second
+```
+
+Two shreds on one clock. They yield the same duration, so they wake together. junnu was sporked first, so he runs before Laddu at both instants.
+
+```python
+log = []
+
+def voice(name):
+    for _ in range(2):
+        log.append((name, clock.now))
+        yield second
+
+clock = Clock()
+clock.spork(voice("junnu"))
+clock.spork(voice("Laddu"))
+clock.run()
+# ("junnu", 0), ("Laddu", 0), ("junnu", 1 second), ("Laddu", 1 second)
+```
+
+## Ergonomics
+
+The low-level API stays: generators, `yield` a `Dur`, `clock.spork`, `clock.run`. The ergonomics layer adds a current clock, wait helpers, operators, and optional async spelling. It does not remake another language’s syntax and does not use `asyncio`’s event loop.
+
+### Current clock
+
+`with clock:` sets a context-local current clock (`contextvars`). Nested clocks push and pop. `clock.run` / `clock.advance` also push for the drive. Module-level helpers bind to whatever is current:
+
+```python
+from torque import Clock, spork, now, wait, every, second
+
+clock = Clock()
+
+@every(second)
+def tick():
+    hits.append(now())
+
+with clock:
+    spork(tick)
+clock.run(until=clock.now + 4 * second)
+```
+
+`spork` accepts a generator, generator function, coroutine, or async function. No decorator is required. Generator shreds on `Clock` pin that clock into their thread so `now` / `spork` / `wait` work inside them. Async shreds run on the clock’s logical runner with the same current clock.
+
+### Async shreds (`await (~d)`)
+
+Familiar spelling, same logical clock. torq.py drives the coroutine when it awaits a `Wait`; it does not call `asyncio.run` or sleep on the wall clock.
+
+```python
+async def voice(name):
+    log.append((name, now()))
+    await (~second)
+    log.append((name, now()))
+
+with clock:
+    spork(voice("junnu"))   # no @shred needed
+    spork(voice("Laddu"))
+clock.run()
+```
+
+`Wait.__await__` yields the duration to torq.py’s scheduler. Prefer `await (~d)` (clear wait token). Parentheses are required: Python’s `await` grammar does not accept a bare unary `~` after `await`. Plain `Dur` is not awaitable on purpose.
+
+### Operators (honest Python limits)
+
+| Form | Meaning | Limit |
+| --- | --- | --- |
+| `yield ~d` | wait duration `d` (generators) | `~d` returns a `Wait` (a `Dur` subclass). `__invert__` cannot inject a `yield` into the caller. |
+| `await (~d)` | wait duration `d` (async shreds) | Same `Wait`; torq.py’s runner schedules the wake. Not asyncio. |
+| `t ^ d` | `t + d` → `Time` | Shortcut for a wake time. |
+| `p["x-x-"]` / `Pat("x-x-", step=...)` | step pattern | `x` (or any non-rest) is a hit; `-` / `.` / `_` rest. Iterate `(hit, step)` or `yield from pat.play()`. |
+| `+name` after `@shred` | spork on the current clock | You cannot add `__pos__` to every function. `@shred` is **optional sugar only for unary `+`**. It is not required for async or for `spork(name)`. |
+
+### Helpers
+
+- `wait(d)` — one-shot generator; use `yield from wait(d)`. Async prefers `await (~d)`.
+- `until(t)` — wait until logical time `t` (`yield from until(t)`). Past times yield a zero duration.
+- `@every(dur)` — wraps the body in `while True`, then waits `dur` (works for plain, generator, and async functions).
+- `@at(time)` — wait until `time`, run once.
+- `@shred` — optional; enables `+fn` to spork. Calling `fn(...)` still runs the function. `spork(fn)` works with or without it.
+
+```python
+def one_shot():
+    bang()
+    yield ~second          # generator spelling
+
+async def one_shot_async():
+    bang()
+    await (~second)          # async spelling; spork(one_shot_async) — no @shred
+
+@shred
+@every(500 * ms)
+def metro():
+    hits.append(now())
+
+with clock:
+    +metro                 # same as spork(metro); @shred only for this +
+
+for hit, step in Pat("x-x-", step=200 * ms):
+    if hit:
+        bang()
+    yield step
+```
+
+More copy-paste examples (metronome yield/await, two shreds, `+` via `@shred`, patterns, `with clock:`): [torque-examples.md](./torque-examples.md). The same flows are in `torque/examples.py`.
+
+## What the Python core promises
+
+Logical time here is sample-accurate and deterministic. The same spork order and the same yielded durations produce the same wake order on every run.
+
+A Python thread that advances `now` still shares the GIL with the rest of the process, and the garbage collector can pause it for an unbounded interval. Those pauses leave logical `now` unchanged and miss wall-clock deadlines. The package does not talk to an audio device in this timing-only layer.
+
+## A native timing thread
+
+Keeping the scheduler in Python is the semantics proof. A C or C++ core is how you would put the same semantics on an audio callback. It does not replace `Time`, `Dur`, or the wake-order rule.
+
+Practical sample-accurate audio is achievable when a native thread owns `now` and the shred and unit-generator scheduler, releases the GIL, and never calls back into Python. That thread does not allocate, does not take a lock that can block, and does not run a garbage collector. Python stays the authoring side and only enqueues control events on a lock-free queue. That pattern is shared with some peer audio systems (see [compare.md](./compare.md)).
+
+Strict hard real-time is still an operating-system property. A normal desktop kernel can preempt any C++ thread. Meeting a deadline also needs `mlockall`, a real-time scheduling policy, and a callback that does not take a page fault.
+
+Either way, the language semantics stay the ones in this document: `Time` and `Dur`, shreds that yield a duration, and a deterministic wake order.
+
+## C++ extension
+
+`torque/native/vm.cpp` compiles to `torque._vm` with the system C++ compiler. pybind11 is not required, and this does not fork CPython. `g++` is the compiler that has the standard library headers; on this machine `c++` is clang and does not.
+
+The extension owns the sample counter `now` and the shred wake queue. Wakes are integer sample counts. `spork` assigns a creation id and queues that shred at the current sample. `yield_dur` reschedules it. When two shreds share a wake sample, the smaller creation id runs first. A zero-sample yield is placed after the shreds already waiting at that sample. `pop` returns the next id and the sample `now` has moved to, or nothing if the queue is idle or the next wake is past an until-sample.
+
+Python keeps the generators, `Time`, and `Dur`. `NativeClock` in `torque/native_clock.py` calls `spork`, `pop`, `yield_dur`, and `now_samples`, then runs the generator itself. The extension does not call back into Python, does not open an audio device, and does not sleep. It is invoked on the Python thread. It is not the audio callback described above; that callback would run this same queue without entering Python.
+
+A duration must be an integer number of samples at the clock's rate. At 48000 Hz, `second` and `500 * ms` are exact. A duration that falls between samples, such as `ms` at 44100 Hz, is rejected here. The pure Python `Clock` still keeps that value as a rational.
+
+Build from the repo root:
+
+```bash
+bash torque/native/build_vm.sh
+# equivalent:
+g++ -std=c++17 -O2 -shared -fPIC $(python3-config --includes) \
+  -o torque/_vm$(python3-config --extension-suffix) \
+  torque/native/vm.cpp
+```
+
+## Audio (v2)
+
+UGens, offline render, and timed parameter changes are documented in [torque-audio.md](./torque-audio.md). The timing API in this document stays the language layer.

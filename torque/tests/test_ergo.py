@@ -1,0 +1,232 @@
+"""Ergonomics: context-local clock, wait tokens, operators, helpers."""
+
+import unittest
+
+from torque import (
+    Clock,
+    Dur,
+    Pat,
+    Time,
+    Wait,
+    at,
+    current_clock,
+    every,
+    ms,
+    now,
+    p,
+    second,
+    spork,
+    until,
+    wait,
+)
+from torque.native_clock import NativeClock
+
+
+def _zero():
+    return Time(0)
+
+
+class ContextLocalTest(unittest.TestCase):
+    def test_with_clock_binds_spork_and_now(self):
+        clock = Clock()
+        hits = []
+
+        def tick():
+            hits.append(now())
+            yield from wait(second)
+            hits.append(now())
+
+        with clock:
+            self.assertIs(current_clock(), clock)
+            spork(tick())
+        clock.run()
+        self.assertEqual(hits, [_zero(), _zero() + second])
+        self.assertEqual(clock.now, _zero() + second)
+
+    def test_run_binds_current_clock_for_module_spork_from_shred(self):
+        clock = Clock()
+        log = []
+
+        def child():
+            log.append(("child", now()))
+            yield from wait(0 * second)
+
+        def parent():
+            log.append(("parent", now()))
+            spork(child())
+            yield from wait(second)
+            log.append(("parent", now()))
+
+        clock.spork(parent())
+        clock.run()
+        self.assertEqual(
+            log,
+            [
+                ("parent", _zero()),
+                ("child", _zero()),
+                ("parent", _zero() + second),
+            ],
+        )
+
+    def test_nested_clocks_push_and_pop(self):
+        outer = Clock()
+        inner = Clock()
+        with outer:
+            self.assertIs(current_clock(), outer)
+            with inner:
+                self.assertIs(current_clock(), inner)
+            self.assertIs(current_clock(), outer)
+        with self.assertRaises(RuntimeError):
+            current_clock()
+
+
+class OperatorsTest(unittest.TestCase):
+    def test_invert_is_wait_token_not_a_suspend(self):
+        token = ~second
+        self.assertIsInstance(token, Wait)
+        self.assertIsInstance(token, Dur)
+        self.assertEqual(token, second)
+        # Alone, ~d does not advance a clock.
+        clock = Clock()
+        ~second
+        self.assertEqual(clock.now, _zero())
+
+    def test_yield_invert_waits(self):
+        clock = Clock()
+        hits = []
+
+        def one_shot():
+            hits.append(clock.now)
+            yield ~second
+            hits.append(clock.now)
+
+        clock.spork(one_shot())
+        clock.run()
+        self.assertEqual(hits, [_zero(), _zero() + second])
+
+    def test_time_xor_dur(self):
+        t = Time(0) ^ (2 * second)
+        self.assertEqual(t, Time(0) + 2 * second)
+        with self.assertRaisesRegex(TypeError, "xor"):
+            Time(0) ^ Time(1)
+
+    def test_unary_plus_on_generator_is_impossible(self):
+        def gen():
+            yield second
+
+        g = gen()
+        with self.assertRaises(TypeError):
+            +g
+
+
+class HelpersTest(unittest.TestCase):
+    def test_wait_and_until(self):
+        clock = Clock()
+        hits = []
+
+        def body():
+            hits.append(now())
+            yield from wait(500 * ms)
+            hits.append(now())
+            yield from until(_zero() + 2 * second)
+            hits.append(now())
+
+        with clock:
+            spork(body)
+        clock.run()
+        self.assertEqual(
+            hits,
+            [_zero(), _zero() + 500 * ms, _zero() + 2 * second],
+        )
+
+    def test_every_wraps_loop(self):
+        clock = Clock()
+        hits = []
+
+        @every(second)
+        def tick():
+            hits.append(now())
+
+        with clock:
+            spork(tick)
+        clock.run(until=_zero() + 2 * second)
+        self.assertEqual(hits, [_zero(), _zero() + second, _zero() + 2 * second])
+
+    def test_at_runs_once(self):
+        clock = Clock()
+        hits = []
+
+        @at(_zero() + second)
+        def bang():
+            hits.append(now())
+
+        with clock:
+            spork(bang)
+        clock.run()
+        self.assertEqual(hits, [_zero() + second])
+        self.assertEqual(clock.now, _zero() + second)
+
+    def test_pat_and_p_index(self):
+        clock = Clock()
+        hits = []
+        pattern = p["x-x-", 500 * ms]
+        self.assertIsInstance(pattern, Pat)
+        self.assertEqual(list(Pat("x-", step=ms)), [(True, ms), (False, ms)])
+
+        def play():
+            for hit, step in pattern:
+                if hit:
+                    hits.append(now())
+                yield step
+
+        with clock:
+            spork(play())
+        clock.run()
+        self.assertEqual(
+            hits,
+            [_zero(), _zero() + second],
+        )
+        self.assertEqual(clock.now - hits[0], 2 * second)
+
+    def test_pat_play_sets_last_hit(self):
+        clock = Clock()
+        seen = []
+        pat = Pat("x-", step=second)
+
+        def play():
+            for dur in pat.play():
+                seen.append((pat.last_hit, now()))
+                yield dur
+
+        with clock:
+            spork(play())
+        clock.run()
+        self.assertEqual(seen, [(True, _zero()), (False, _zero() + second)])
+
+
+class NativeErgoTest(unittest.TestCase):
+    def test_native_context_and_tilde(self):
+        clock = NativeClock()
+        hits = []
+
+        @every(second)
+        def tick():
+            hits.append(now())
+
+        with clock:
+            spork(tick)
+        clock.run(until=_zero() + second)
+        self.assertEqual(hits, [_zero(), _zero() + second])
+
+        clock2 = NativeClock()
+        log = []
+
+        def one():
+            log.append(now())
+            yield ~second
+            log.append(now())
+
+        with clock2:
+            spork(one())
+        clock2.run()
+        self.assertEqual(log, [_zero(), _zero() + second])
