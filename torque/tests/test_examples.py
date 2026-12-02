@@ -6,6 +6,7 @@ from torque import Clock, SimClock, Time, ms, second
 from torque.examples import (
     demo_wake_time,
     run_cue_phrase,
+    run_lab_protocol,
     run_metronome,
     run_metronome_await,
     run_pattern,
@@ -76,4 +77,14 @@ class ExamplesTest(unittest.TestCase):
                 ("junnu", _zero() + 3 * dt),
                 ("Laddu", _zero() + 3 * dt, 3),
             ],
+        )
+
+    def test_lab_protocol_example(self):
+        result = run_lab_protocol(Clock())
+        self.assertEqual(result["timeline"], result["fired"])
+        self.assertEqual(result["now"], _zero() + 100 * ms)
+        self.assertEqual(result["samples"], 100)
+        self.assertEqual(
+            result["timeline"][2],
+            (_zero() + 25 * ms, "stimulus_on", "meow"),
         )

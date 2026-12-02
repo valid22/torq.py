@@ -247,6 +247,10 @@ g++ -std=c++17 -O2 -shared -fPIC $(python3-config --includes) \
   torque/native/vm.cpp
 ```
 
+## Lab timing
+
+Timed stimuli, DAQ acquisition windows, and experiment protocols schedule on the same logical clock — see [torque-lab.md](./torque-lab.md). `Protocol.plan()` is a deterministic offline timeline; hardware drivers stay optional stubs.
+
 ## Audio (v2)
 
 UGens, offline render, and timed parameter changes are documented in [torque-audio.md](./torque-audio.md). The timing API in this document stays the language layer.

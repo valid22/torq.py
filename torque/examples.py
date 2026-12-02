@@ -162,3 +162,33 @@ def run_sim_ticks(sim):
         spork(junnu)
     sim.step(3)
     return log
+
+
+def run_lab_protocol(clock):
+    """junnu opens a DAQ window; Laddu's meow is the timed stimulus inside it."""
+    from torque.lab import Protocol, StubDAQ, StubDriver
+
+    proto = (
+        Protocol("meow-trial")
+        .mark("ready")
+        .window("adc", duration=100 * ms, channels=("mic",), rate=1000, advance=False)
+        .stimulus(
+            "meow",
+            duration=20 * ms,
+            onset=25 * ms,
+            payload={"who": "Laddu"},
+            advance=False,
+        )
+        .wait(100 * ms)
+        .mark("done")
+    )
+    driver = StubDriver()
+    daq = StubDAQ(sample_rate=1000)
+    timeline, fired = proto.run(clock, driver=driver, daq=daq)
+    return {
+        "timeline": [(e.time, e.kind, e.name) for e in timeline.events],
+        "fired": [(e.time, e.kind, e.name) for e in fired],
+        "driver": list(driver.log),
+        "samples": len(daq.buffers["adc"][0]["samples"]),
+        "now": clock.now,
+    }

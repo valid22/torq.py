@@ -6,7 +6,7 @@
 | PyPI | `pip install torqpy` |
 | Import | `import torque` / `from torque.audio import ...` |
 
-Importable package: `torque` (timing), `torque.cues` (MIDI/DMX schedules), and `torque.audio` (graph). Built native extensions: `torque._vm` (optional native clock), `torque._audio` (UGens / STK / PortAudio).
+Importable package: `torque` (timing + lab), `torque.cues` (MIDI/DMX schedules), and `torque.audio` (graph). Built native extensions: `torque._vm` (optional native clock), `torque._audio` (UGens / STK / PortAudio).
 
 ## `torque` — timing
 
@@ -18,6 +18,8 @@ from torque import (
     spork, now, wait, until, every, at,
     Pat, p, shred, ShredFn, ShredCall,
     current_clock,
+    Protocol, Stimulus, Window, Timeline, TimelineEvent,
+    StubDriver, StubDAQ,
 )
 ```
 
@@ -77,6 +79,18 @@ Shreds may be generators (`yield dur` or `yield ~dur`) or `async def` driven by 
 ### Native clock
 
 `torque.native_clock` exposes a C++-backed clock matching Python semantics when `torque._vm` is built. Same public timing ideas; see tests under `torque/tests/test_native.py`.
+
+### Lab timing (`torque.lab` / re-exported)
+
+| Symbol | Meaning |
+| --- | --- |
+| `Stimulus` | Timed onset + duration (+ payload) |
+| `Window` | DAQ acquisition interval (channels, optional rate) |
+| `Protocol` | Builder: `.stimulus` / `.window` / `.wait` / `.isi` / `.mark` / `.times` / `.extend` |
+| `Protocol.plan()` | Deterministic offline `Timeline` (no hardware) |
+| `Protocol.play()` / `.run(clock)` | Spork edges on the logical clock |
+| `Timeline` / `TimelineEvent` | Sorted edges (`window_open` → `stimulus_on` → `mark` → `stimulus_off` → `window_close`) |
+| `StubDriver` / `StubDAQ` | Optional stubs — record edges / fill zero buffers |
 
 ---
 
@@ -155,6 +169,7 @@ Sources (oscs, Noise, STK instruments) do not accept audio inputs.
 - [strongly-timed-python.md](./strongly-timed-python.md) — semantics (includes `SimClock`)
 - [torque-examples.md](./torque-examples.md) — timing snippets
 - [torque-cues.md](./torque-cues.md) — MIDI / DMX cue schedules
+- [torque-lab.md](./torque-lab.md) — stimuli / DAQ windows / protocols
 - [torque-audio.md](./torque-audio.md) — audio / STK / live
 - [torque-ugen-roadmap.md](./torque-ugen-roadmap.md) — coverage plan
 - [compare.md](./compare.md) — peers
