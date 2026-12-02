@@ -8,8 +8,8 @@ always builds a deterministic offline ``Timeline`` with no devices.
 
 from __future__ import annotations
 
-from torque.context import current_clock
-from torque.types import Dur, Time
+from torq.context import current_clock
+from torq.types import Dur, Time
 
 _KIND_ORDER = {
     "window_open": 0,

@@ -30,8 +30,8 @@ torqpy.egg-info/
 *.exp
 *.pdb
 *.dSYM/
-torque/_audio*.so
-torque/_vm*.so
+torq/_audio*.so
+torq/_vm*.so
 
 # Audio / demo outputs
 *.wav

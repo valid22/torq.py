@@ -7,22 +7,22 @@ Python and never uses asyncio.
 import inspect
 from fractions import Fraction
 
-from torque.context import clock_scope, push_clock, reset_clock
-from torque.types import Dur, Time, minute as _minute, ms as _ms, second as _second
+from torq.context import clock_scope, push_clock, reset_clock
+from torq.types import Dur, Time, minute as _minute, ms as _ms, second as _second
 
 try:
-    from torque import _vm
+    from torq import _vm
 except ImportError as exc:
     raise ImportError(
-        "torque._vm is not built. From the repo root, run: "
-        "bash torque/native/build_vm.sh"
+        "torq._vm is not built. From the repo root, run: "
+        "bash torq/native/build_vm.sh"
         " (or: g++ -std=c++17 -O2 -shared -fPIC $(python3-config --includes) "
-        "-o torque/_vm$(python3-config --extension-suffix) torque/native/vm.cpp)"
+        "-o torq/_vm$(python3-config --extension-suffix) torq/native/vm.cpp)"
     ) from exc
 
 
 def _unwrap(obj):
-    inner = getattr(obj, "__torque_fn__", None)
+    inner = getattr(obj, "__torq_fn__", None)
     return obj if inner is None else inner
 
 

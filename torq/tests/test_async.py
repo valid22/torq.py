@@ -4,8 +4,8 @@ import asyncio
 import time
 import unittest
 
-from torque import Clock, ShredCall, Time, now, second, shred, spork
-from torque.native_clock import NativeClock
+from torq import Clock, ShredCall, Time, now, second, shred, spork
+from torq.native_clock import NativeClock
 
 
 def _zero():
@@ -69,8 +69,8 @@ class AsyncShredTest(unittest.TestCase):
         # Calling the wrapper returns a ShredCall holding the coroutine.
         call = tick()
         self.assertIsInstance(call, ShredCall)
-        self.assertTrue(asyncio.iscoroutine(call.__torque_fn__))
-        call.__torque_fn__.close()
+        self.assertTrue(asyncio.iscoroutine(call.__torq_fn__))
+        call.__torq_fn__.close()
 
     def test_unary_plus_shred_call_with_args(self):
         clock = Clock()

@@ -3,9 +3,9 @@
 import unittest
 from pathlib import Path
 
-from torque import Time, ms, second
-from torque.examples import run_metronome, run_two_shreds
-from torque.native_clock import NativeClock
+from torq import Time, ms, second
+from torq.examples import run_metronome, run_two_shreds
+from torq.native_clock import NativeClock
 
 
 def _zero():

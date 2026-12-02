@@ -1,16 +1,16 @@
 # Lab timing — stimuli, DAQ windows, protocols
 
 Scientific-instrument helpers on the same logical clock as musical shreds.
-`Stimulus`, `Window`, and `Protocol` live in `torque.lab` (also re-exported from
-`torque`). Hardware drivers are optional stubs; `Protocol.plan()` always builds
+`Stimulus`, `Window`, and `Protocol` live in `torq.lab` (also re-exported from
+`torq`). Hardware drivers are optional stubs; `Protocol.plan()` always builds
 a deterministic offline `Timeline` with no devices.
 
 ## Imports
 
 ```python
-from torque import Clock, ms, second
-from torque.lab import Protocol, Stimulus, Window, Timeline, StubDriver, StubDAQ
-# or: from torque import Protocol, Stimulus, Window, StubDriver, StubDAQ
+from torq import Clock, ms, second
+from torq.lab import Protocol, Stimulus, Window, Timeline, StubDriver, StubDAQ
+# or: from torq import Protocol, Stimulus, Window, StubDriver, StubDAQ
 ```
 
 ## Mental model

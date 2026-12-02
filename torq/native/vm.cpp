@@ -200,7 +200,7 @@ static PyModuleDef moduledef = {
 };
 
 PyMODINIT_FUNC PyInit__vm(void) {
-    VMType.tp_name = "torque._vm.VM";
+    VMType.tp_name = "torq._vm.VM";
     VMType.tp_basicsize = sizeof(VM);
     VMType.tp_dealloc = reinterpret_cast<destructor>(vm_dealloc);
     VMType.tp_flags = Py_TPFLAGS_DEFAULT;

@@ -7,8 +7,8 @@ Peers that talk MIDI/DMX over wall time are a different job — see [compare.md]
 ## Import
 
 ```python
-from torque import Clock, ms, second, spork
-from torque.cues import CueSchedule, StubBackend, MidoBackend, has_mido
+from torq import Clock, ms, second, spork
+from torq.cues import CueSchedule, StubBackend, MidoBackend, has_mido
 ```
 
 ## Offline phrase
@@ -92,5 +92,5 @@ clock.run()
 ## See also
 
 - [api.md](./api.md) — public surface
-- [torque-examples.md](./torque-examples.md) — timing snippets
+- [torq-examples.md](./torq-examples.md) — timing snippets
 - [strongly-timed-python.md](./strongly-timed-python.md) — clock semantics

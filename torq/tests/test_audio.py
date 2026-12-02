@@ -6,8 +6,8 @@ from pathlib import Path
 
 import numpy as np
 
-from torque import Clock, Time, ms, second
-from torque.audio import AudioEngine, write_wav
+from torq import Clock, Time, ms, second
+from torq.audio import AudioEngine, write_wav
 
 
 def _zero():
@@ -294,7 +294,7 @@ class AudioRenderTest(unittest.TestCase):
         self.assertGreater(float(np.max(np.abs(right[:, 1]))), float(np.max(np.abs(right[:, 0]))))
 
     def test_live_api_skips_without_device(self):
-        from torque.audio import has_output_device
+        from torq.audio import has_output_device
 
         engine = AudioEngine(48_000, channels=2)
         available = engine.has_output_device()

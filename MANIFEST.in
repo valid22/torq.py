@@ -1,4 +1,4 @@
-# sdist contents for torqpy (import name: torque)
+# sdist contents for torqpy (import name: torq)
 include LICENSE
 include README.md
 include llms.txt
@@ -6,19 +6,19 @@ include pyproject.toml
 recursive-include docs *.md
 
 # Package + optional native build sources (STK + build scripts)
-recursive-include torque *.py
-recursive-include torque/native *.cpp *.h *.sh LICENSE VENDOR.md
+recursive-include torq *.py
+recursive-include torq/native *.cpp *.h *.sh LICENSE VENDOR.md
 
 # Tests ride along in the sdist for downstream checkers; the wheel omits them
 # via [tool.setuptools.packages.find] exclude.
-recursive-include torque/tests *.py
+recursive-include torq/tests *.py
 
 # Keep build artifacts and binaries out of both sdist and wheel
 global-exclude *.py[cod] *.so *.dylib *.dll *.o *.a *~ .DS_Store
 global-exclude .git* .pytest_cache/* .mypy_cache/* .ruff_cache/*
 prune __pycache__
-prune torque/__pycache__
-prune torque/tests/__pycache__
+prune torq/__pycache__
+prune torq/tests/__pycache__
 prune build
 prune dist
 prune *.egg-info

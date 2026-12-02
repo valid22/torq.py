@@ -15,8 +15,8 @@ from __future__ import annotations
 from fractions import Fraction
 from typing import Mapping, Optional, Sequence, Union
 
-from torque.context import current_clock
-from torque.types import Time
+from torq.context import current_clock
+from torq.types import Time
 
 _NUMBER = (int, float, Fraction)
 

@@ -12,8 +12,8 @@ Honest Python limits:
 import functools
 import inspect
 
-from torque.context import current_clock
-from torque.types import Dur, Time, second
+from torq.context import current_clock
+from torq.types import Dur, Time, second
 
 
 def _as_dur(value):
@@ -45,20 +45,20 @@ def spork(obj):
 class ShredCall:
     """Bound ``@shred`` call. ``+call`` or ``spork(call)`` starts it on the current clock.
 
-    ``__torque_fn__`` holds the live generator or coroutine so ``Clock.spork``
+    ``__torq_fn__`` holds the live generator or coroutine so ``Clock.spork``
     unwraps the same way as a bare ``@shred`` wrapper.
     """
 
-    __slots__ = ("__torque_fn__",)
+    __slots__ = ("__torq_fn__",)
 
     def __init__(self, handle):
-        self.__torque_fn__ = handle
+        self.__torq_fn__ = handle
 
     def __pos__(self):
         return current_clock().spork(self)
 
     def __repr__(self):
-        handle = self.__torque_fn__
+        handle = self.__torq_fn__
         return f"<shred-call {handle!r}>"
 
 
@@ -71,7 +71,7 @@ class ShredFn:
 
     def __init__(self, fn):
         functools.update_wrapper(self, fn)
-        self.__torque_fn__ = fn
+        self.__torq_fn__ = fn
         self.fn = fn
 
     def __call__(self, *args, **kwargs):

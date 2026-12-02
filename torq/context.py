@@ -7,7 +7,7 @@ whatever is current.
 
 from contextvars import ContextVar
 
-_current_clock: ContextVar = ContextVar("torque_current_clock", default=None)
+_current_clock: ContextVar = ContextVar("torq_current_clock", default=None)
 
 
 def current_clock():

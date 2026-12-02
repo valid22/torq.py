@@ -1,6 +1,6 @@
 # Related systems
 
-**torq.py** (`pip install torqpy`, `import torque`) is a **multi-domain strongly timed Python library**: audio/synth, MIDI/DMX cues, deterministic sim ticks, and lab protocols share one logical clock. The systems below are peers — related work only, not the headline, and not a performance bake-off (no fabricated benchmarks).
+**torq.py** (`pip install torqpy`, `import torq`) is a **multi-domain strongly timed Python library**: audio/synth, MIDI/DMX cues, deterministic sim ticks, and lab protocols share one logical clock. The systems below are peers — related work only, not the headline, and not a performance bake-off (no fabricated benchmarks).
 
 ## Quick map
 
@@ -34,6 +34,6 @@
 ## Honest limits (torq.py today)
 
 - Research package; PyPI name is **`torqpy`** (not uploaded yet — clone this repo and `pip install -e .`).
-- UGen coverage is growing (roadmap: [torque-ugen-roadmap.md](./torque-ugen-roadmap.md)); not peer-ecosystem complete.
+- UGen coverage is growing (roadmap: [torq-ugen-roadmap.md](./torq-ugen-roadmap.md)); not peer-ecosystem complete.
 - Live audio needs a host device; many VMs have none — offline stereo still works.
 - Hard real-time (PREEMPT_RT audio thread) is a later profile; the native path already avoids calling Python while filling buffers.

@@ -2,8 +2,8 @@
 
 import unittest
 
-from torque import Clock, Time, ms, second
-from torque.lab import (
+from torq import Clock, Time, ms, second
+from torq.lab import (
     Protocol,
     Stimulus,
     StubDAQ,
@@ -168,7 +168,7 @@ class ProtocolRunTest(unittest.TestCase):
 
 class TimelineTest(unittest.TestCase):
     def test_event_ordering_at_same_instant(self):
-        from torque import Dur
+        from torq import Dur
 
         events = [
             TimelineEvent(_zero(), "window_close", "w"),
