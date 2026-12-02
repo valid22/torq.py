@@ -91,7 +91,7 @@ write_wav("beep.wav", buf, engine.sample_rate)
 | **Core clock / shreds** | `Clock`, `Time`, `Dur`, `spork`, `yield` / `await (~d)` | Exact rational time; concurrent shreds in ordinary Python |
 | **Ergonomics** | `with clock:`, `now`, `wait`, `~d`, `t ^ d`, `Pat` / `p["x-x-"]`, `@shred` | Context-local clock; patterns; unary `+` spork |
 | **Audio / synth** | `torq.audio.AudioEngine` | In-process UGens + embedded STK (Clarinet…Saxofony, NRev, Chorus) on torq.py’s sample clock; offline WAV; optional PortAudio |
-| **MIDI / DMX cues** | `torq.cues.CueSchedule` | Note/CC/DMX stamps; deterministic `events()`; stub frames / `mido` / composite live sinks |
+| **MIDI / DMX cues** | `torq.cues.CueSchedule` | Note/CC/program/bend/DMX stamps; deterministic `events()`; stub frames / `mido` / composite live sinks |
 | **Sim ticks** | `SimClock(dt)` | Fixed-timestep `step` / accumulator `frame` + update/render hooks; replay-stable |
 | **Lab protocols** | `torq.lab.Protocol` | Stimuli, DAQ windows; `StimulusDriver` / `DAQDevice` stubs for TTL + DAQ |
 
@@ -105,7 +105,11 @@ clock = Clock()
 cues = CueSchedule(clock)
 
 def junnu_phrase():
+    cues.program_change(0, 12)
+    cues.pitch_bend(0, 8192)  # center (0–16383)
     cues.note_on(0, 60, 100)
+    yield 250 * ms
+    cues.pitch_bend(0, 9000)
     yield 250 * ms
     cues.note_off(0, 60)
     cues.cc(0, 1, 64)

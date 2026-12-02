@@ -15,14 +15,18 @@ from torq.cues import (
 
 ## Offline phrase
 
-junnu lays down a short MIDI line and a DMX bump; Laddu only cares that the list comes back the same every run:
+junnu picks a program, centers the bend wheel, then lays notes and a DMX bump; Laddu only cares that the list comes back the same every run:
 
 ```python
 clock = Clock()
 cues = CueSchedule(clock)
 
 def junnu_phrase():
+    cues.program_change(0, 12)   # program 0–127
+    cues.pitch_bend(0, 8192)     # absolute bend 0–16383; center 8192
     cues.note_on(0, 60, 100)     # channel 0–15, note/velocity 0–127
+    yield 250 * ms
+    cues.pitch_bend(0, 9000)     # slight bend up while held
     yield 250 * ms
     cues.note_off(0, 60)
     cues.cc(0, 1, 64)            # mod wheel
@@ -35,7 +39,7 @@ clock.run()
 
 for event in cues.events():
     print(event.time, event.kind)
-# deterministic: note_on @ 0, note_off+cc @ 0.25s, dmx @ 0.5s
+# deterministic: program+bend+note_on @ 0, bend @ 0.25s, note_off+cc @ 0.5s, dmx @ 0.75s
 ```
 
 `CueEvent` fields depend on kind:
@@ -44,6 +48,8 @@ for event in cues.events():
 | --- | --- |
 | `note_on` / `note_off` | `channel`, `note`, `velocity` |
 | `cc` | `channel`, `controller`, `value` |
+| `program_change` | `channel`, `value` (program 0–127) |
+| `pitch_bend` | `channel`, `value` (0–16383; center **8192**) |
 | `dmx` | `universe`, `channels` (sorted `(address, value)` pairs) |
 
 `events()` sorts by logical time, then insertion index. Two shreds at the same wake stamp in creation order (junnu before Laddu if junnu was sporked first).
@@ -56,7 +62,9 @@ Dry-run without hardware. `StubBackend` logs every dispatch, tracks held notes, 
 stub = StubBackend()
 cues = CueSchedule(clock, backend=stub)
 # …spork + run…
-assert stub.sent[0] == ("note_on", 0, 60, 100)
+assert stub.sent[0] == ("program_change", 0, 12)
+assert stub.last_program(0) == 12
+assert stub.last_bend(0) == 9000
 stub.dmx(1, {1: 255})
 stub.dmx(1, {3: 40})
 assert stub.level(1, 1) == 255 and stub.level(1, 3) == 40
@@ -64,7 +72,7 @@ assert len(stub.frame(1)) == 512
 stub.blackout(1)   # zeros the universe frame
 ```
 
-`active_notes()` is the set of `(channel, note)` still held after `note_on` (velocity 0 or `note_off` / CC 123 clears them).
+`active_notes()` is the set of `(channel, note)` still held after `note_on` (velocity 0 or `note_off` / CC 123 clears them). `last_program(ch)` / `last_bend(ch)` remember the most recent program or bend for that channel (`None` if never set).
 
 Swap backends later with `cues.backend = StubBackend()`.
 
