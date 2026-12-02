@@ -90,7 +90,7 @@ write_wav("beep.wav", buf, engine.sample_rate)
 | --- | --- | --- |
 | **Core clock / shreds** | `Clock`, `Time`, `Dur`, `spork`, `yield` / `await (~d)` | Exact rational time; concurrent shreds in ordinary Python |
 | **Ergonomics** | `with clock:`, `now`, `wait`, `~d`, `t ^ d`, `Pat` / `p["x-x-"]`, `@shred` | Context-local clock; patterns; unary `+` spork |
-| **Audio / synth** | `torq.audio.AudioEngine` | In-process UGens + embedded STK (Clarinet…Saxofony, NRev, Chorus) on torq.py’s sample clock; offline WAV; optional PortAudio |
+| **Audio / synth** | `torq.audio.AudioEngine` | In-process UGens + embedded STK (Clarinet…Saxofony, NRev, JCRev, Chorus) on torq.py’s sample clock; offline WAV; optional PortAudio |
 | **MIDI / DMX cues** | `torq.cues.CueSchedule` | Note/CC/program/bend/DMX stamps; deterministic `events()`; stub frames / `mido` / composite live sinks |
 | **Sim ticks** | `SimClock(dt)` | Fixed-timestep `step` / accumulator `frame` + `reset` / `lerp`; replay-stable |
 | **Lab protocols** | `torq.lab.Protocol` / `Session` | Stimuli, DAQ windows, multi-trial sessions; `StimulusDriver` / `DAQDevice` stubs |

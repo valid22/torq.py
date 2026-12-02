@@ -316,6 +316,32 @@ class NRev(UGen):
         self.engine._raw.set_mix(self.id, _as_float(value, "mix"))
 
 
+class JCRev(UGen):
+    """STK JCRev reverberator (mono in → stereo wet). ``t60`` is decay time in seconds."""
+
+    def __init__(self, engine: "AudioEngine", t60: float = 1.0, mix: float = 0.5):
+        super().__init__(
+            engine,
+            engine._raw.jcrev(_as_float(t60, "t60"), _as_float(mix, "mix")),
+        )
+
+    @property
+    def t60(self) -> float:
+        return self.engine._raw.get_t60(self.id)
+
+    @t60.setter
+    def t60(self, value):
+        self.engine._raw.set_t60(self.id, _as_float(value, "t60"))
+
+    @property
+    def mix(self) -> float:
+        return self.engine._raw.get_mix(self.id)
+
+    @mix.setter
+    def mix(self, value):
+        self.engine._raw.set_mix(self.id, _as_float(value, "mix"))
+
+
 class Chorus(UGen):
     """STK chorus (mono in → stereo wet). ``base_delay`` is in samples."""
 
@@ -460,6 +486,9 @@ class AudioEngine:
 
     def NRev(self, t60: float = 1.0, mix: float = 0.5) -> NRev:
         return NRev(self, t60, mix)
+
+    def JCRev(self, t60: float = 1.0, mix: float = 0.5) -> JCRev:
+        return JCRev(self, t60, mix)
 
     def Chorus(
         self,

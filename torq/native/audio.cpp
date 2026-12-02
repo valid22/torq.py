@@ -12,6 +12,7 @@
 #include "Brass.h"
 #include "Chorus.h"
 #include "Clarinet.h"
+#include "JCRev.h"
 #include "NRev.h"
 #include "Plucked.h"
 #include "Saxofony.h"
@@ -48,6 +49,7 @@ enum Kind : int {
     KIND_SAXOFONY = 18,
     KIND_NREV = 19,
     KIND_CHORUS = 20,
+    KIND_JCREV = 21,
 };
 
 enum EnvState : int {
@@ -85,7 +87,7 @@ struct Node {
     std::vector<float>* delay_l;
     std::vector<float>* delay_r;
     stk::Instrmnt* instrument;  // owned; STK instrument sources
-    stk::Effect* effect;        // owned; STK NRev / Chorus
+    stk::Effect* effect;        // owned; STK NRev / JCRev / Chorus
     std::vector<int> inputs;
     long long stamp;
     Frame last;
@@ -112,7 +114,10 @@ static bool is_stk_instrument(int kind) {
         || kind == KIND_BRASS || kind == KIND_SAXOFONY;
 }
 static bool is_stk_effect(int kind) {
-    return kind == KIND_NREV || kind == KIND_CHORUS;
+    return kind == KIND_NREV || kind == KIND_JCREV || kind == KIND_CHORUS;
+}
+static bool is_stk_reverb(int kind) {
+    return kind == KIND_NREV || kind == KIND_JCREV;
 }
 static bool is_source(int kind) {
     return is_osc(kind) || kind == KIND_NOISE || is_stk_instrument(kind);
@@ -278,6 +283,13 @@ static Frame pull(Engine* eng, int id) {
             if (n.kind == KIND_NREV) {
                 auto* rev = static_cast<stk::NRev*>(n.effect);
                 left = static_cast<float>(rev->tick(mono, 0));
+                right = static_cast<float>(rev->lastOut(1));
+            } else if (n.kind == KIND_JCREV) {
+                // Use lastOut for both channels so mix=0 stays dry-balanced
+                // (STK's tick() return scales only the selected channel by 0.7).
+                auto* rev = static_cast<stk::JCRev*>(n.effect);
+                rev->tick(mono, 0);
+                left = static_cast<float>(rev->lastOut(0));
                 right = static_cast<float>(rev->lastOut(1));
             } else {
                 auto* chorus = static_cast<stk::Chorus*>(n.effect);
@@ -598,6 +610,40 @@ static PyObject* engine_nrev(Engine* self, PyObject* args) {
         n.delay_time = t60;
         n.mix = mix;
         auto* rev = new stk::NRev(t60);
+        rev->setEffectMix(mix);
+        rev->clear();
+        n.effect = rev;
+        return PyLong_FromLong(id);
+    } catch (const stk::StkError& err) {
+        PyErr_SetString(PyExc_RuntimeError, err.what());
+        return nullptr;
+    } catch (const std::bad_alloc&) {
+        PyErr_NoMemory();
+        return nullptr;
+    }
+}
+
+static PyObject* engine_jcrev(Engine* self, PyObject* args) {
+    double t60 = 1.0;
+    double mix = 0.5;
+    if (!PyArg_ParseTuple(args, "|dd", &t60, &mix)) {
+        return nullptr;
+    }
+    if (t60 <= 0.0) {
+        PyErr_SetString(PyExc_ValueError, "JCRev T60 must be positive");
+        return nullptr;
+    }
+    if (mix < 0.0 || mix > 1.0) {
+        PyErr_SetString(PyExc_ValueError, "mix must be in [0, 1]");
+        return nullptr;
+    }
+    stk::Stk::setSampleRate(static_cast<stk::StkFloat>(self->sample_rate));
+    try {
+        const int id = add_node(self, KIND_JCREV);
+        Node& n = (*self->nodes)[id];
+        n.delay_time = t60;
+        n.mix = mix;
+        auto* rev = new stk::JCRev(t60);
         rev->setEffectMix(mix);
         rev->clear();
         n.effect = rev;
@@ -1088,19 +1134,23 @@ static PyObject* engine_set_t60(Engine* self, PyObject* args) {
     if (!PyArg_ParseTuple(args, "id", &id, &t60)) {
         return nullptr;
     }
-    if (!valid_id(self, id) || (*self->nodes)[id].kind != KIND_NREV) {
-        PyErr_SetString(PyExc_TypeError, "cannot set T60 on a non-NRev");
+    if (!valid_id(self, id) || !is_stk_reverb((*self->nodes)[id].kind)) {
+        PyErr_SetString(PyExc_TypeError, "cannot set T60 on a non-reverb");
         return nullptr;
     }
     if (t60 <= 0.0) {
-        PyErr_SetString(PyExc_ValueError, "NRev T60 must be positive");
+        PyErr_SetString(PyExc_ValueError, "reverb T60 must be positive");
         return nullptr;
     }
     Node& n = (*self->nodes)[id];
     n.delay_time = t60;
     if (n.effect != nullptr) {
         try {
-            static_cast<stk::NRev*>(n.effect)->setT60(t60);
+            if (n.kind == KIND_NREV) {
+                static_cast<stk::NRev*>(n.effect)->setT60(t60);
+            } else {
+                static_cast<stk::JCRev*>(n.effect)->setT60(t60);
+            }
         } catch (const stk::StkError& err) {
             PyErr_SetString(PyExc_RuntimeError, err.what());
             return nullptr;
@@ -1113,8 +1163,8 @@ static PyObject* engine_get_t60(Engine* self, PyObject* args) {
     if (!PyArg_ParseTuple(args, "i", &id)) {
         return nullptr;
     }
-    if (!valid_id(self, id) || (*self->nodes)[id].kind != KIND_NREV) {
-        PyErr_SetString(PyExc_TypeError, "cannot get T60 on a non-NRev");
+    if (!valid_id(self, id) || !is_stk_reverb((*self->nodes)[id].kind)) {
+        PyErr_SetString(PyExc_TypeError, "cannot get T60 on a non-reverb");
         return nullptr;
     }
     return PyFloat_FromDouble((*self->nodes)[id].delay_time);
@@ -1389,6 +1439,7 @@ static PyMethodDef engine_methods[] = {
     {"brass", reinterpret_cast<PyCFunction>(engine_brass), METH_VARARGS, nullptr},
     {"saxofony", reinterpret_cast<PyCFunction>(engine_saxofony), METH_VARARGS, nullptr},
     {"nrev", reinterpret_cast<PyCFunction>(engine_nrev), METH_VARARGS, nullptr},
+    {"jcrev", reinterpret_cast<PyCFunction>(engine_jcrev), METH_VARARGS, nullptr},
     {"chorus", reinterpret_cast<PyCFunction>(engine_chorus), METH_VARARGS, nullptr},
     {"connect", reinterpret_cast<PyCFunction>(engine_connect), METH_VARARGS, nullptr},
     {"set_freq", reinterpret_cast<PyCFunction>(engine_set_freq), METH_VARARGS, nullptr},
