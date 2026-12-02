@@ -20,6 +20,7 @@
 - Deterministic offline render must **share one clock** with concurrent shreds (param changes at exact wake times).
 - You prefer an **in-process** graph (first-party + embedded STK) over talking to scsynth/pyo as a server.
 - Teaching or prototyping **strong timing** where rational `Time`/`Dur` and shred order matter more than a full DAW.
+- **Fixed-timestep sim / animation ticks** (`SimClock`) that must stay deterministic with concurrent shreds — no audio required.
 
 ## When a peer is a better fit
 

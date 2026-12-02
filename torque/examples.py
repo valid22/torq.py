@@ -123,3 +123,22 @@ def run_spork_from_anywhere(clock):
 def demo_wake_time():
     """``t ^ d`` is ``t + d``."""
     return Time(0) ^ (2 * second)
+
+
+def run_sim_ticks(sim):
+    """Fixed-timestep shred + ``on_step`` hook (expects a ``SimClock``)."""
+    log = []
+
+    def junnu():
+        while True:
+            log.append(("junnu", sim.now))
+            yield sim.dt
+
+    @sim.on_step
+    def laddu_hook():
+        log.append(("Laddu", now(), sim.tick))
+
+    with sim:
+        spork(junnu)
+    sim.step(3)
+    return log

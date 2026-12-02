@@ -2,13 +2,14 @@
 
 import unittest
 
-from torque import Clock, Time, second
+from torque import Clock, SimClock, Time, second
 from torque.examples import (
     demo_wake_time,
     run_metronome,
     run_metronome_await,
     run_pattern,
     run_plus_shred,
+    run_sim_ticks,
     run_spork_from_anywhere,
     run_two_async_shreds,
     run_two_shreds,
@@ -47,3 +48,19 @@ class ExamplesTest(unittest.TestCase):
             ],
         )
         self.assertEqual(demo_wake_time(), _zero() + 2 * second)
+
+    def test_sim_ticks_example(self):
+        dt = second / 60
+        log = run_sim_ticks(SimClock(dt))
+        self.assertEqual(
+            log,
+            [
+                ("junnu", _zero()),
+                ("junnu", _zero() + dt),
+                ("Laddu", _zero() + dt, 1),
+                ("junnu", _zero() + 2 * dt),
+                ("Laddu", _zero() + 2 * dt, 2),
+                ("junnu", _zero() + 3 * dt),
+                ("Laddu", _zero() + 3 * dt, 3),
+            ],
+        )
