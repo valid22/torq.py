@@ -16,7 +16,7 @@ from torque import (
     Time, Dur, Wait,
     second, ms, samp, minute,
     spork, now, wait, until, every, at,
-    Pat, p, shred, ShredFn,
+    Pat, p, shred, ShredFn, ShredCall,
     current_clock,
 )
 ```
@@ -56,7 +56,7 @@ Legal arithmetic: `time±dur`, `time−time→dur`, `dur±dur`, `dur*number`, `d
 | `~dur` | Wait token (`Wait`); async: `await (~dur)` |
 | `time ^ dur` | Time offset sugar |
 | `Pat`, `p["x-x-"]` | Pattern helpers |
-| `@shred` / `ShredFn` | Enables unary `+` spork for decorated callables — not required for async |
+| `@shred` / `ShredFn` / `ShredCall` | Enables unary `+` / `+fn(...)` spork for decorated callables — not required for async |
 
 Shreds may be generators (`yield dur` or `yield ~dur`) or `async def` driven by torq.py (not `asyncio.run`).
 

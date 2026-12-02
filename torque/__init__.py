@@ -8,7 +8,7 @@ Ergonomics: ``with clock:``, ``spork`` / ``now``, ``~d``, ``t ^ d``, ``@every``,
 
 from torque.clock import Clock, Shred
 from torque.context import current_clock
-from torque.ergo import Pat, ShredFn, at, every, now, p, shred, spork, until, wait
+from torque.ergo import Pat, ShredCall, ShredFn, at, every, now, p, shred, spork, until, wait
 from torque.types import Dur, Time, Wait, minute, ms, samp, second
 
 __all__ = [
@@ -16,6 +16,7 @@ __all__ = [
     "Dur",
     "Pat",
     "Shred",
+    "ShredCall",
     "ShredFn",
     "Time",
     "Wait",

@@ -69,17 +69,17 @@ def run_two_async_shreds(clock):
 
 
 def run_plus_shred(clock):
-    """Optional ``@shred`` so ``+tick`` sporks on the current clock."""
+    """Optional ``@shred`` so ``+metro(1, "a")`` (or ``+tick``) sporks on the current clock."""
     hits = []
 
     @shred
-    def tick():
-        hits.append(now())
-        yield ~second
-        hits.append(now())
+    def metro(period, name):
+        hits.append((name, now()))
+        yield ~(period * second)
+        hits.append((name, now()))
 
     with clock:
-        +tick
+        +metro(1, "a")  # same as spork(metro(1, "a")); bare +metro still works too
     clock.run()
     return hits
 

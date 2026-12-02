@@ -90,17 +90,18 @@ clock = Clock()
 hits = []
 
 @shred
-def tick():
-    hits.append(now())
-    yield ~second
-    hits.append(now())
+def metro(period, name):
+    hits.append((name, now()))
+    yield ~(period * second)
+    hits.append((name, now()))
 
 with clock:
-    +tick                       # same as spork(tick)
+    +metro(1, "a")              # same as spork(metro(1, "a"))
+    # +metro                    # still works for zero-arg shreds
 clock.run()
 ```
 
-Calling `tick()` still runs the function (returns a generator or coroutine as usual).
+Calling `metro(...)` returns a sporkable (`ShredCall`); `spork(metro(1, "a"))` works too.
 
 ## Pattern `p["x-x-"]`
 
@@ -153,7 +154,7 @@ clock.run()
 | `yield from wait(d)` | same wait, generator helper |
 | `t ^ d` | `t + d` → `Time` |
 | `p["x-x-", step]` / `Pat(...)` | step pattern |
-| `+fn` after `@shred` | spork on current clock |
+| `+fn` / `+fn(...)` after `@shred` | spork on current clock |
 | `spork(fn)` | spork gen or async; no decorator needed |
 
 ## Run until / advance

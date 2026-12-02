@@ -32,7 +32,7 @@ class ExamplesTest(unittest.TestCase):
     def test_plus_pattern_spork_wake(self):
         self.assertEqual(
             run_plus_shred(Clock()),
-            [_zero(), _zero() + second],
+            [("a", _zero()), ("a", _zero() + second)],
         )
         self.assertEqual(
             run_pattern(Clock()),

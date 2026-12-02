@@ -5,8 +5,8 @@ Honest Python limits:
   Generators: ``yield ~d`` or ``yield from wait(d)``.
   Async: ``await (~d)`` on Torque's logical runner (not asyncio).
 - You cannot add ``__pos__`` to every function. ``@shred`` is optional sugar
-  so ``+name`` sporks. ``spork(name)`` works with no decorator for generators
-  and async functions.
+  so ``+name`` / ``+name(...)`` spork. ``spork(name)`` works with no decorator
+  for generators and async functions.
 """
 
 import functools
@@ -42,8 +42,32 @@ def spork(obj):
     return current_clock().spork(obj)
 
 
+class ShredCall:
+    """Bound ``@shred`` call. ``+call`` or ``spork(call)`` starts it on the current clock.
+
+    ``__torque_fn__`` holds the live generator or coroutine so ``Clock.spork``
+    unwraps the same way as a bare ``@shred`` wrapper.
+    """
+
+    __slots__ = ("__torque_fn__",)
+
+    def __init__(self, handle):
+        self.__torque_fn__ = handle
+
+    def __pos__(self):
+        return current_clock().spork(self)
+
+    def __repr__(self):
+        handle = self.__torque_fn__
+        return f"<shred-call {handle!r}>"
+
+
 class ShredFn:
-    """Callable wrapper from ``@shred``. ``+wrapper`` sporks on the current clock."""
+    """Callable wrapper from ``@shred``. ``+wrapper`` sporks on the current clock.
+
+    Calling returns a :class:`ShredCall` so ``+metro(1, "a")`` and
+    ``spork(metro(1, "a"))`` both work.
+    """
 
     def __init__(self, fn):
         functools.update_wrapper(self, fn)
@@ -51,7 +75,7 @@ class ShredFn:
         self.fn = fn
 
     def __call__(self, *args, **kwargs):
-        return self.fn(*args, **kwargs)
+        return ShredCall(self.fn(*args, **kwargs))
 
     def __pos__(self):
         return current_clock().spork(self.fn)
@@ -64,7 +88,8 @@ def shred(fn):
     """Optional sugar for unary ``+``.
 
     Does not enable async. Async shreds are plain ``async def`` + ``await (~d)``
-    and ``spork(fn)``. Use ``@shred`` only when you want ``+fn`` to spork.
+    and ``spork(fn)``. Use ``@shred`` only when you want ``+fn`` / ``+fn(...)``
+    to spork.
     """
     return ShredFn(fn)
 
