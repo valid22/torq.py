@@ -176,19 +176,21 @@ def run_lab_protocol(clock):
             "meow",
             duration=20 * ms,
             onset=25 * ms,
-            payload={"who": "Laddu"},
+            payload={"who": "Laddu", "line": "ttl0"},
             advance=False,
         )
         .wait(100 * ms)
         .mark("done")
     )
-    driver = StubDriver()
+    driver = StubDriver(lines=("ttl0",))
     daq = StubDAQ(sample_rate=1000)
     timeline, fired = proto.run(clock, driver=driver, daq=daq)
     return {
         "timeline": [(e.time, e.kind, e.name) for e in timeline.events],
         "fired": [(e.time, e.kind, e.name) for e in fired],
         "driver": list(driver.log),
+        "ttl0": driver.get_line("ttl0"),
         "samples": len(daq.buffers["adc"][0]["samples"]),
+        "marks": list(daq.records[0].marks),
         "now": clock.now,
     }

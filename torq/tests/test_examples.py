@@ -84,6 +84,11 @@ class ExamplesTest(unittest.TestCase):
         self.assertEqual(result["timeline"], result["fired"])
         self.assertEqual(result["now"], _zero() + 100 * ms)
         self.assertEqual(result["samples"], 100)
+        self.assertFalse(result["ttl0"])
+        self.assertEqual(
+            result["marks"],
+            [("ready", _zero()), ("done", _zero() + 100 * ms)],
+        )
         self.assertEqual(
             result["timeline"][2],
             (_zero() + 25 * ms, "stimulus_on", "meow"),

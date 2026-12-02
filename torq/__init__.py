@@ -11,19 +11,33 @@ Lab: ``Protocol``, ``Stimulus``, ``Window`` for timed stimuli and DAQ windows
 from torq.clock import Clock, Shred, SimClock
 from torq.context import current_clock
 from torq.ergo import Pat, ShredCall, ShredFn, at, every, now, p, shred, spork, until, wait
-from torq.lab import Protocol, Stimulus, StubDAQ, StubDriver, Timeline, TimelineEvent, Window
+from torq.lab import (
+    DAQDevice,
+    Protocol,
+    SampleRecord,
+    Stimulus,
+    StimulusDriver,
+    StubDAQ,
+    StubDriver,
+    Timeline,
+    TimelineEvent,
+    Window,
+)
 from torq.types import Dur, Time, Wait, minute, ms, samp, second
 
 __all__ = [
     "Clock",
+    "DAQDevice",
     "Dur",
     "Pat",
     "Protocol",
+    "SampleRecord",
     "Shred",
     "ShredCall",
     "ShredFn",
     "SimClock",
     "Stimulus",
+    "StimulusDriver",
     "StubDAQ",
     "StubDriver",
     "Time",

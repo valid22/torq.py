@@ -93,7 +93,7 @@ write_wav("beep.wav", buf, engine.sample_rate)
 | **Audio / synth** | `torq.audio.AudioEngine` | In-process UGens + embedded STK on torq.py’s sample clock; offline WAV; optional PortAudio |
 | **MIDI / DMX cues** | `torq.cues.CueSchedule` | Note/CC/DMX stamps; deterministic `events()`; stub frames / `mido` / composite live sinks |
 | **Sim ticks** | `SimClock(dt)` | Fixed-timestep `step` + `on_step` hooks; replay-stable with shreds |
-| **Lab protocols** | `torq.lab.Protocol` | Stimuli, DAQ windows, offline `plan()` / live `run()` |
+| **Lab protocols** | `torq.lab.Protocol` | Stimuli, DAQ windows; `StimulusDriver` / `DAQDevice` stubs for TTL + DAQ |
 
 ### MIDI / DMX cues
 
@@ -150,14 +150,21 @@ proto = (
     Protocol("meow-trial")
     .mark("ready")
     .window("adc", duration=100 * ms, channels=("mic",), rate=1000, advance=False)
-    .stimulus("meow", duration=20 * ms, onset=25 * ms, payload={"who": "Laddu"}, advance=False)
+    .stimulus(
+        "meow",
+        duration=20 * ms,
+        onset=25 * ms,
+        payload={"who": "Laddu", "line": "ttl0"},
+        advance=False,
+    )
     .wait(100 * ms)
     .mark("done")
 )
 
 timeline = proto.plan()  # offline, no hardware
 clock = Clock()
-timeline, fired = proto.run(clock, driver=StubDriver(), daq=StubDAQ(sample_rate=1000))
+driver, daq = StubDriver(lines=("ttl0",)), StubDAQ(sample_rate=1000)
+timeline, fired = proto.run(clock, driver=driver, daq=daq)
 ```
 
 ## Documentation

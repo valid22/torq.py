@@ -238,13 +238,21 @@ proto = (
     Protocol("meow-trial")
     .mark("ready")
     .window("adc", duration=100 * ms, channels=("mic",), rate=1000, advance=False)
-    .stimulus("meow", duration=20 * ms, onset=25 * ms, payload={"who": "Laddu"}, advance=False)
+    .stimulus(
+        "meow",
+        duration=20 * ms,
+        onset=25 * ms,
+        payload={"who": "Laddu", "line": "ttl0"},
+        advance=False,
+    )
     .wait(100 * ms)
     .mark("done")
 )
 
 timeline = proto.plan()          # offline, no hardware
 clock = Clock()
-driver, daq = StubDriver(), StubDAQ(sample_rate=1000)
+driver = StubDriver(lines=("ttl0",))
+daq = StubDAQ(sample_rate=1000)
 timeline, fired = proto.run(clock, driver=driver, daq=daq)
+# driver raises/lowers ttl0 with the meow; daq.records[0] holds SampleRecord
 ```
