@@ -20,7 +20,7 @@
 - Deterministic offline render, MIDI/DMX cue lists, sim ticks, or lab timelines must **share one clock** with concurrent shreds.
 - You prefer an **in-process** audio graph (first-party + embedded STK) over talking to scsynth/pyo as a server.
 - Teaching or prototyping **strong timing** where rational `Time`/`Dur` and shred order matter more than a full DAW or instrument IDE.
-- **Fixed-timestep sim / animation ticks** (`SimClock`) or **lab stimulus/DAQ windows** that must stay deterministic with shreds — no audio required.
+- **Fixed-timestep sim / animation ticks** (`SimClock` `step` / accumulator `frame`) or **lab stimulus/DAQ windows** that must stay deterministic with shreds — no audio required.
 
 ## When a peer is a better fit
 

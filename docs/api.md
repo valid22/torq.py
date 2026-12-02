@@ -51,17 +51,22 @@ Legal arithmetic: `time±dur`, `time−time→dur`, `dur±dur`, `dur*number`, `d
 
 ### `SimClock` (fixed-timestep)
 
-Subclass of `Clock` for games / animation-style ticks. Same shred wake order; advances in exact multiples of a fixed `Dur`.
+Subclass of `Clock` for games / animation-style ticks. Same shred wake order; advances in exact multiples of a fixed `Dur`. Dual update/render cadence via an accumulator (`frame`).
 
 | Member | Meaning |
 | --- | --- |
 | `SimClock(dt, sample_rate=48000)` | `dt` must be a positive `Dur` |
 | `.dt` | Fixed timestep |
 | `.tick` | Completed steps (`now == tick * dt` when only `step` drives) |
-| `.on_step(fn)` / `@sim.on_step` | Register hook; runs after shreds due at the new tick time |
-| `.step(n=1)` / `.run_ticks(n)` | Advance `n` fixed steps (shreds, then hooks, each tick) |
+| `.accumulator` | Leftover `Dur` toward the next fixed step (`frame` only) |
+| `.alpha` | `accumulator / dt` in `[0, 1)` for render interpolation |
+| `.on_step(fn)` / `@sim.on_step` | Fixed-update hook; after shreds at the new tick time |
+| `.on_update(fn)` / `@sim.on_update` | Alias for `on_step` (game-loop naming) |
+| `.on_render(fn)` / `@sim.on_render` | Render hook; once per `frame` after updates (not on bare `step`) |
+| `.step(n=1)` / `.run_ticks(n)` | Advance `n` fixed steps (shreds, then update hooks, each tick) |
+| `.frame(elapsed, *, max_steps=None)` | Accumulate `elapsed`, drain fixed updates, then render once |
 
-At each boundary: shreds at that `now` (creation order), then hooks (registration order). Replay-stable for the same sporks, hooks, and step count. Hooks bind the current clock so `now()` / `spork` work. No audio required.
+At each fixed boundary: shreds at that `now` (creation order), then update hooks (registration order). `frame` banks a non-negative `Dur`, runs as many ticks as fit (optionally capped by `max_steps`; leftover stays in the accumulator), then fires render hooks once. Replay-stable for the same sporks, hooks, and `step`/`frame` sequence. Hooks bind the current clock so `now()` / `spork` work. No audio required.
 
 ### Ergonomics (`torq.ergo` / re-exported)
 

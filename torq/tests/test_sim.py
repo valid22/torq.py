@@ -1,8 +1,9 @@
-"""SimClock: fixed dt, step hooks, and replay-stable ordering with shreds."""
+"""SimClock: fixed dt, step hooks, frame accumulator, and replay-stable order."""
 
 import unittest
+from fractions import Fraction
 
-from torq import SimClock, Time, ms, now, second, spork
+from torq import Dur, SimClock, Time, ms, now, second, spork
 from torq.examples import run_two_shreds
 
 
@@ -185,3 +186,178 @@ class SimClockTest(unittest.TestCase):
 
         with self.assertRaisesRegex(RuntimeError, "re-entered"):
             sim.step(1)
+
+    def test_accumulator_and_alpha_start_at_zero(self):
+        sim = SimClock(second / 60)
+        self.assertEqual(sim.accumulator, Dur(0))
+        self.assertEqual(sim.alpha, Fraction(0))
+
+    def test_frame_partial_then_full_updates_and_renders(self):
+        sim = SimClock(second)
+        log = []
+
+        @sim.on_update
+        def physics():
+            log.append(("update", sim.tick, sim.now))
+
+        @sim.on_render
+        def draw():
+            log.append(("render", sim.alpha, sim.accumulator, sim.tick))
+
+        self.assertEqual(sim.frame(500 * ms), 0)
+        self.assertEqual(sim.tick, 0)
+        self.assertEqual(sim.now, _zero())
+        self.assertEqual(sim.alpha, Fraction(1, 2))
+        self.assertEqual(sim.accumulator, 500 * ms)
+
+        self.assertEqual(sim.frame(500 * ms), 1)
+        self.assertEqual(sim.tick, 1)
+        self.assertEqual(sim.now, _zero() + second)
+        self.assertEqual(sim.alpha, Fraction(0))
+        self.assertEqual(sim.accumulator, Dur(0))
+
+        self.assertEqual(
+            log,
+            [
+                ("render", Fraction(1, 2), 500 * ms, 0),
+                ("update", 1, _zero() + second),
+                ("render", Fraction(0), Dur(0), 1),
+            ],
+        )
+
+    def test_frame_drains_multiple_substeps_then_leftover_alpha(self):
+        sim = SimClock(100 * ms)
+        updates = []
+        renders = []
+
+        sim.on_step(lambda: updates.append((sim.tick, sim.now)))
+        sim.on_render(lambda: renders.append((sim.alpha, sim.accumulator, sim.tick)))
+
+        # 250 ms → two updates (200 ms), leftover 50 ms → alpha 1/2.
+        self.assertEqual(sim.frame(250 * ms), 2)
+        self.assertEqual(sim.tick, 2)
+        self.assertEqual(sim.now, _zero() + 200 * ms)
+        self.assertEqual(sim.alpha, Fraction(1, 2))
+        self.assertEqual(
+            updates,
+            [
+                (1, _zero() + 100 * ms),
+                (2, _zero() + 200 * ms),
+            ],
+        )
+        self.assertEqual(renders, [(Fraction(1, 2), 50 * ms, 2)])
+
+    def test_frame_max_steps_leaves_remainder_in_accumulator(self):
+        sim = SimClock(second)
+        self.assertEqual(sim.frame(5 * second, max_steps=2), 2)
+        self.assertEqual(sim.tick, 2)
+        self.assertEqual(sim.accumulator, 3 * second)
+        # Next frame with room drains the backlog.
+        self.assertEqual(sim.frame(0 * second, max_steps=10), 3)
+        self.assertEqual(sim.tick, 5)
+        self.assertEqual(sim.accumulator, Dur(0))
+
+    def test_on_update_aliases_on_step_registration(self):
+        sim = SimClock(second)
+        log = []
+        sim.on_update(lambda: log.append("u"))
+        sim.on_step(lambda: log.append("s"))
+        sim.step(1)
+        self.assertEqual(log, ["u", "s"])
+
+    def test_render_hooks_registration_order_and_not_on_step(self):
+        sim = SimClock(second)
+        log = []
+        sim.on_render(lambda: log.append("r1"))
+        sim.on_render(lambda: log.append("r2"))
+        sim.step(1)
+        self.assertEqual(log, [])
+        sim.frame(0 * second)
+        self.assertEqual(log, ["r1", "r2"])
+
+    def test_frame_binds_clock_for_render_hooks(self):
+        sim = SimClock(second)
+        seen = []
+
+        @sim.on_render
+        def draw():
+            seen.append(now())
+
+        with sim:
+            sim.frame(0 * second)
+        self.assertEqual(seen, [_zero()])
+
+    def test_frame_shreds_before_update_hooks(self):
+        sim = SimClock(second)
+        log = []
+
+        def voice():
+            log.append(("shred", sim.now))
+            yield second
+            log.append(("shred", sim.now))
+
+        sim.on_update(lambda: log.append(("update", sim.tick)))
+        sim.on_render(lambda: log.append(("render", sim.tick, sim.alpha)))
+        sim.spork(voice())
+        sim.frame(second)
+        self.assertEqual(
+            log,
+            [
+                ("shred", _zero()),
+                ("shred", _zero() + second),
+                ("update", 1),
+                ("render", 1, Fraction(0)),
+            ],
+        )
+
+    def test_frame_replay_stable(self):
+        def trace():
+            sim = SimClock(50 * ms)
+            log = []
+            sim.on_update(lambda: log.append(("u", sim.tick)))
+            sim.on_render(lambda: log.append(("r", sim.alpha, sim.tick)))
+            sim.frame(75 * ms)
+            sim.frame(100 * ms)
+            return log, sim.now, sim.tick, sim.accumulator
+
+        self.assertEqual(trace(), trace())
+
+    def test_illegal_frame(self):
+        sim = SimClock(second)
+        with self.assertRaisesRegex(TypeError, "elapsed"):
+            sim.frame(1)
+        with self.assertRaisesRegex(TypeError, "negative"):
+            sim.frame(-second)
+        with self.assertRaisesRegex(TypeError, "max_steps"):
+            sim.frame(second, max_steps=1.5)
+        with self.assertRaisesRegex(ValueError, "max_steps"):
+            sim.frame(second, max_steps=-1)
+
+        def from_shred():
+            sim.frame(second)
+            if False:
+                yield second
+
+        sim.spork(from_shred())
+        with self.assertRaisesRegex(TypeError, "frame"):
+            sim.run()
+
+    def test_frame_reentry_from_render_rejected(self):
+        sim = SimClock(second)
+
+        @sim.on_render
+        def bad():
+            sim.frame(0 * second)
+
+        with self.assertRaisesRegex(RuntimeError, "re-entered"):
+            sim.frame(0 * second)
+
+    def test_step_from_render_rejected(self):
+        sim = SimClock(second)
+
+        @sim.on_render
+        def bad():
+            sim.step(1)
+
+        with self.assertRaisesRegex(RuntimeError, "re-entered"):
+            sim.frame(0 * second)

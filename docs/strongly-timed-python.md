@@ -209,7 +209,30 @@ sim.spork(pulse())
 sim.step(120)                 # now == 2 * second, tick == 120
 ```
 
-`step(n)` (alias `run_ticks`) drives `now` to `(tick + n) * dt` from the origin, so timing does not accumulate error. At each boundary, shreds due at that `now` run first (creation order), then `on_step` hooks run in registration order. The same sporks, the same hooks, and the same step count replay to the same trace. Ordinary `run` / `advance` still work; prefer `step` when you want the tick counter and hook phase.
+`step(n)` (alias `run_ticks`) drives `now` to `(tick + n) * dt` from the origin, so timing does not accumulate error. At each boundary, shreds due at that `now` run first (creation order), then `on_step` / `on_update` hooks run in registration order. The same sporks, the same hooks, and the same step count replay to the same trace. Ordinary `run` / `advance` still work; prefer `step` when you want the tick counter and hook phase.
+
+### Accumulator frame (update + render)
+
+When the outer loop feeds variable logical slices (still `Dur`, never wall sleep), use `frame(elapsed)`: bank time in an accumulator, drain fixed updates, then fire `on_render` once with interpolation `alpha = accumulator / dt`.
+
+```python
+sim = SimClock(second / 60)
+
+@sim.on_update
+def junnu_physics():
+    # fixed dt; same phase as on_step
+    pass
+
+@sim.on_render
+def laddu_draw():
+    blend = sim.alpha          # Fraction in [0, 1)
+    leftover = sim.accumulator
+
+sim.frame(sim.dt / 2)          # 0 updates, render with alpha 1/2
+sim.frame(sim.dt + sim.dt / 2)  # 1 update, leftover alpha 1/2
+```
+
+`max_steps` caps substeps per frame; leftover duration stays in the accumulator so a later `frame` can catch up. Bare `step` does not touch the accumulator or call render hooks.
 
 ## What the Python core promises
 

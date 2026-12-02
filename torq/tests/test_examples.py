@@ -1,8 +1,9 @@
 """Examples module matches the documented flows."""
 
 import unittest
+from fractions import Fraction
 
-from torq import Clock, SimClock, Time, ms, second
+from torq import Clock, Dur, SimClock, Time, ms, second
 from torq.examples import (
     demo_wake_time,
     run_cue_phrase,
@@ -11,6 +12,7 @@ from torq.examples import (
     run_metronome_await,
     run_pattern,
     run_plus_shred,
+    run_sim_frames,
     run_sim_ticks,
     run_spork_from_anywhere,
     run_two_async_shreds,
@@ -76,6 +78,21 @@ class ExamplesTest(unittest.TestCase):
                 ("Laddu", _zero() + 2 * dt, 2),
                 ("junnu", _zero() + 3 * dt),
                 ("Laddu", _zero() + 3 * dt, 3),
+            ],
+        )
+
+    def test_sim_frames_example(self):
+        dt = second / 60
+        log = run_sim_frames(SimClock(dt))
+        half = dt / 2
+        self.assertEqual(
+            log,
+            [
+                ("render", Fraction(1, 2), half, 0),
+                ("update", 1, _zero() + dt),
+                ("render", Fraction(0), Dur(0), 1),
+                ("update", 2, _zero() + 2 * dt),
+                ("render", Fraction(1, 2), half, 2),
             ],
         )
 
