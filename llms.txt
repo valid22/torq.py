@@ -26,7 +26,7 @@ from torq.audio import AudioEngine
 from torq import Clock, SimClock, Time, Dur, second, ms, samp, minute
 from torq import spork, now, wait, until, every, at, Pat, p, shred
 from torq import Protocol, Stimulus, Window, StubDriver, StubDAQ
-from torq.cues import CueSchedule, StubBackend, has_mido
+from torq.cues import CueSchedule, StubBackend, MidoBackend, CompositeBackend, has_mido
 from torq.lab import Protocol, Stimulus, Window, StubDriver, StubDAQ  # also re-exported
 from torq.audio import AudioEngine, write_wav, has_output_device
 ```
@@ -36,7 +36,7 @@ from torq.audio import AudioEngine, write_wav, has_output_device
 - One logical `now` (`Time`) shared across domains. Advancing happens via `yield dur`, `await (~dur)`, `advance`, `run`, or `SimClock.step`.
 - Never use `time.sleep` / `asyncio.sleep` for timed waits inside shreds.
 - **Audio:** graph with `>>`, drive params from shreds, `render_while(clock, until=...)` offline or `play_while` if a device exists. STK instruments are torq.py UGens on the sample clock.
-- **Cues:** `CueSchedule` stamps MIDI/DMX at logical `now`; `events()` is deterministic offline; optional `StubBackend` / `mido`.
+- **Cues:** `CueSchedule` stamps MIDI/DMX at logical `now`; `events()` is deterministic offline; live sinks: `StubBackend` (DMX frames + note tracking), `MidoBackend`, `CompositeBackend`.
 - **Sim:** `SimClock(dt)` fixed-timestep `step(n)` / `on_step`; shreds then hooks at each boundary; replay-stable.
 - **Lab:** `Protocol.plan()` → deterministic offline `Timeline`; `.run(clock)` fires stubs or your hardware on the same clock.
 

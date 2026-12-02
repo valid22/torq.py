@@ -99,7 +99,7 @@ Shreds may be generators (`yield dur` or `yield ~dur`) or `async def` driven by 
 ```python
 from torq.cues import (
     CueSchedule, CueEvent, CueBackend,
-    StubBackend, MidoBackend, has_mido,
+    StubBackend, MidoBackend, CompositeBackend, has_mido,
 )
 ```
 
@@ -114,8 +114,9 @@ Cue stamps ride Torque’s logical clock (shreds + `yield` / `await (~d)`). Offl
 | `.dmx(universe, channels)` | DMX channel set (`dict` or `(ch, val)` pairs; ch 1–512, val 0–255) |
 | `.events()` | Offline list sorted by time, then insertion |
 | `.clear()` | Drop recorded events |
-| `StubBackend` | Records live dispatches for dry-run / tests |
-| `MidoBackend` | Optional live MIDI via `mido` (`has_mido()`) |
+| `StubBackend` | Dry-run sink: `sent` log, `active_notes()`, DMX `frame` / `level` / `blackout` |
+| `MidoBackend` | Optional live MIDI via `mido` (`list_outputs`, `virtual=`, `record=`, `panic`, context manager) |
+| `CompositeBackend(*backends)` | Fan-out to several sinks (e.g. mido + DMX stub) |
 | `CueEvent` | One stamped cue (`kind`, MIDI/DMX fields, `index`) |
 
 See [torq-cues.md](./torq-cues.md).

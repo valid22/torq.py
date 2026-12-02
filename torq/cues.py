@@ -2,8 +2,9 @@
 
 Shreds stamp cues at logical ``now`` via ``yield`` / ``await (~d)``. Offline,
 ``CueSchedule.events()`` returns a deterministic list ordered by time then
-insertion. Live, an optional backend (``StubBackend`` or ``MidoBackend`` when
-``mido`` is installed) receives each cue as it is stamped.
+insertion. Live, an optional backend (``StubBackend``, ``MidoBackend`` when
+``mido`` is installed, or ``CompositeBackend``) receives each cue as it is
+stamped.
 
 This module does not sleep on the wall clock and does not advance the
 scheduler; it only records (and optionally dispatches) at the current
@@ -19,6 +20,7 @@ from torq.context import current_clock
 from torq.types import Time
 
 _NUMBER = (int, float, Fraction)
+_DMX_CHANNELS = 512
 
 ChannelMap = Union[Mapping[int, int], Sequence[tuple[int, int]]]
 
@@ -54,7 +56,7 @@ def _normalize_dmx_channels(channel_values: ChannelMap) -> tuple[tuple[int, int]
             ch, val = item
         except (TypeError, ValueError) as exc:
             raise TypeError("dmx channels must be (channel, value) pairs") from exc
-        ch_i = _as_int(ch, "dmx channel", lo=1, hi=512)
+        ch_i = _as_int(ch, "dmx channel", lo=1, hi=_DMX_CHANNELS)
         val_i = _as_int(val, "dmx value", lo=0, hi=255)
         if ch_i in seen:
             raise ValueError(f"duplicate dmx channel {ch_i}")
@@ -172,25 +174,119 @@ class CueBackend:
 
 
 class StubBackend(CueBackend):
-    """Records live dispatches for dry-run and tests."""
+    """Dry-run live sink with MIDI note tracking and DMX universe frames.
+
+    Like a fixture box: every dispatch is appended to ``sent``, active notes
+    are tracked, and DMX updates merge into per-universe 512-slot frames
+    (channel 1 → index 0) the way a real DMX buffer holds levels between
+    partial updates.
+    """
 
     def __init__(self):
         self.sent: list[tuple] = []
+        self._notes_on: set[tuple[int, int]] = set()
+        self._universes: dict[int, bytearray] = {}
 
     def note_on(self, channel: int, note: int, velocity: int) -> None:
         self.sent.append(("note_on", channel, note, velocity))
+        key = (channel, note)
+        if velocity > 0:
+            self._notes_on.add(key)
+        else:
+            # MIDI note_on with velocity 0 is note off.
+            self._notes_on.discard(key)
 
     def note_off(self, channel: int, note: int, velocity: int = 0) -> None:
         self.sent.append(("note_off", channel, note, velocity))
+        self._notes_on.discard((channel, note))
 
     def cc(self, channel: int, controller: int, value: int) -> None:
         self.sent.append(("cc", channel, controller, value))
+        if controller == 123:
+            # All Notes Off for this channel.
+            self._notes_on = {k for k in self._notes_on if k[0] != channel}
 
     def dmx(self, universe: int, channels: Sequence[tuple[int, int]]) -> None:
-        self.sent.append(("dmx", universe, tuple(channels)))
+        pairs = tuple(channels)
+        self.sent.append(("dmx", universe, pairs))
+        frame = self._universes.setdefault(universe, bytearray(_DMX_CHANNELS))
+        for ch, val in pairs:
+            frame[ch - 1] = val
+
+    def active_notes(self) -> frozenset[tuple[int, int]]:
+        """``(channel, note)`` pairs still held after note_on (vel > 0)."""
+        return frozenset(self._notes_on)
+
+    def frame(self, universe: int) -> bytes:
+        """Current 512-byte DMX frame for ``universe`` (zeros if untouched)."""
+        buf = self._universes.get(universe)
+        if buf is None:
+            return bytes(_DMX_CHANNELS)
+        return bytes(buf)
+
+    def level(self, universe: int, channel: int) -> int:
+        """Level for DMX channel ``channel`` (1–512) in ``universe``."""
+        ch = _as_int(channel, "dmx channel", lo=1, hi=_DMX_CHANNELS)
+        buf = self._universes.get(universe)
+        if buf is None:
+            return 0
+        return buf[ch - 1]
+
+    def universes(self) -> tuple[int, ...]:
+        """Universe indices that have received at least one DMX update."""
+        return tuple(sorted(self._universes))
+
+    def blackout(self, universe: Optional[int] = None) -> None:
+        """Zero one universe frame, or every tracked universe when omitted."""
+        if universe is None:
+            targets = list(self._universes)
+        else:
+            targets = [universe]
+            self._universes.setdefault(universe, bytearray(_DMX_CHANNELS))
+        for uni in targets:
+            frame = self._universes[uni]
+            for i in range(_DMX_CHANNELS):
+                frame[i] = 0
+            self.sent.append(("blackout", uni))
 
     def clear(self) -> None:
         self.sent.clear()
+        self._notes_on.clear()
+        self._universes.clear()
+
+
+class CompositeBackend(CueBackend):
+    """Fan-out: every method is forwarded to each child backend in order.
+
+    Use to pair ``MidoBackend`` (MIDI) with ``StubBackend`` (DMX frames) or
+    any other mix of sinks.
+    """
+
+    def __init__(self, *backends: CueBackend):
+        if not backends:
+            raise ValueError("CompositeBackend needs at least one backend")
+        for backend in backends:
+            if not isinstance(backend, CueBackend):
+                raise TypeError(
+                    f"CompositeBackend children must be CueBackend, got {type(backend).__name__}"
+                )
+        self.backends = backends
+
+    def note_on(self, channel: int, note: int, velocity: int) -> None:
+        for backend in self.backends:
+            backend.note_on(channel, note, velocity)
+
+    def note_off(self, channel: int, note: int, velocity: int = 0) -> None:
+        for backend in self.backends:
+            backend.note_off(channel, note, velocity)
+
+    def cc(self, channel: int, controller: int, value: int) -> None:
+        for backend in self.backends:
+            backend.cc(channel, controller, value)
+
+    def dmx(self, universe: int, channels: Sequence[tuple[int, int]]) -> None:
+        for backend in self.backends:
+            backend.dmx(universe, channels)
 
 
 def has_mido() -> bool:
@@ -203,13 +299,24 @@ def has_mido() -> bool:
 
 
 class MidoBackend(CueBackend):
-    """Optional live MIDI via ``mido``. DMX is not sent (use a DMX backend).
+    """Optional live MIDI via ``mido``. DMX is not sent (use a DMX stub / composite).
 
     ``port`` may be an open mido output, or ``None`` to open ``port_name``
-    (default port when omitted). Requires ``pip install mido``.
+    (default port when omitted). Pass ``virtual=True`` to open a virtual
+    output (useful on hosts without hardware). With ``record=True``, sent
+    messages are appended to ``sent`` for inspection. Requires
+    ``pip install mido`` (and a mido backend such as ``python-rtmidi`` for
+    real ports).
     """
 
-    def __init__(self, port=None, port_name: Optional[str] = None):
+    def __init__(
+        self,
+        port=None,
+        port_name: Optional[str] = None,
+        *,
+        virtual: bool = False,
+        record: bool = False,
+    ):
         try:
             import mido
         except ImportError as exc:
@@ -220,37 +327,111 @@ class MidoBackend(CueBackend):
             ) from exc
         self._mido = mido
         self._owns_port = False
+        self._notes_on: set[tuple[int, int]] = set()
+        self.sent: Optional[list] = [] if record else None
         if port is not None:
+            if virtual or port_name is not None:
+                raise ValueError("pass either port= or port_name=/virtual=, not both")
             self.port = port
         else:
-            self.port = mido.open_output(port_name) if port_name else mido.open_output()
+            try:
+                if virtual:
+                    name = port_name if port_name is not None else "torq"
+                    self.port = mido.open_output(name, virtual=True)
+                elif port_name is not None:
+                    self.port = mido.open_output(port_name)
+                else:
+                    self.port = mido.open_output()
+            except Exception as exc:
+                raise OSError(
+                    "could not open a MIDI output port. Install a mido backend "
+                    "(e.g. python-rtmidi), pass an open port=, use virtual=True, "
+                    "or use StubBackend for dry-run."
+                ) from exc
             self._owns_port = True
 
+    @staticmethod
+    def list_outputs() -> list[str]:
+        """Names of available MIDI outputs, or ``[]`` if none / backend missing."""
+        try:
+            import mido
+        except ImportError as exc:
+            raise ImportError(
+                "mido is not installed. Install the optional dependency:\n"
+                "  pip install mido"
+            ) from exc
+        try:
+            return list(mido.get_output_names())
+        except Exception:
+            return []
+
+    def _send(self, message) -> None:
+        if self.port is None:
+            raise RuntimeError("MidoBackend port is closed")
+        self.port.send(message)
+        if self.sent is not None:
+            self.sent.append(message)
+
     def note_on(self, channel: int, note: int, velocity: int) -> None:
-        self.port.send(
+        self._send(
             self._mido.Message("note_on", channel=channel, note=note, velocity=velocity)
         )
+        key = (channel, note)
+        if velocity > 0:
+            self._notes_on.add(key)
+        else:
+            self._notes_on.discard(key)
 
     def note_off(self, channel: int, note: int, velocity: int = 0) -> None:
-        self.port.send(
+        self._send(
             self._mido.Message("note_off", channel=channel, note=note, velocity=velocity)
         )
+        self._notes_on.discard((channel, note))
 
     def cc(self, channel: int, controller: int, value: int) -> None:
-        self.port.send(
+        self._send(
             self._mido.Message(
                 "control_change", channel=channel, control=controller, value=value
             )
         )
+        if controller == 123:
+            self._notes_on = {k for k in self._notes_on if k[0] != channel}
 
     def dmx(self, universe: int, channels: Sequence[tuple[int, int]]) -> None:
         # MIDI ports do not carry DMX; leave a no-op so mixed schedules work.
         return None
 
+    def active_notes(self) -> frozenset[tuple[int, int]]:
+        return frozenset(self._notes_on)
+
+    def panic(self) -> None:
+        """All Notes Off (CC 123) on channels 0–15, then note_off for tracked notes."""
+        held = sorted(self._notes_on)
+        for channel in range(16):
+            self.cc(channel, 123, 0)
+        for channel, note in held:
+            self.note_off(channel, note, 0)
+
     def close(self) -> None:
         if self._owns_port and self.port is not None:
-            self.port.close()
+            close = getattr(self.port, "close", None)
+            if close is not None:
+                close()
             self.port = None
+            self._owns_port = False
+        self._notes_on.clear()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        self.close()
+
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:
+            pass
 
 
 class CueSchedule:
@@ -365,6 +546,7 @@ class CueSchedule:
 
 
 __all__ = [
+    "CompositeBackend",
     "CueBackend",
     "CueEvent",
     "CueSchedule",

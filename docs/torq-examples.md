@@ -191,6 +191,18 @@ clock.run()
 events = cues.events()
 ```
 
+Live dry-run keeps DMX universe frames; optional `mido` pairs via `CompositeBackend`:
+
+```python
+from torq.cues import StubBackend, CompositeBackend, has_mido, MidoBackend
+
+stub = StubBackend()
+backend = stub
+if has_mido():
+    backend = CompositeBackend(MidoBackend(port=my_port), stub)
+cues = CueSchedule(clock, backend=backend)
+```
+
 ## Fixed-timestep `SimClock`
 
 Laddu wants 60 logical ticks a second. Shreds wake on the same clock; step hooks run after shreds at each boundary — creation order, then registration order. Replay matches when the sporks and hooks match.
