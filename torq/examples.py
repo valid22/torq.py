@@ -219,3 +219,35 @@ def run_lab_protocol(clock):
         "marks": list(daq.records[0].marks),
         "now": clock.now,
     }
+
+
+def run_lab_session(clock):
+    """junnu repeats the meow-trial three times; Laddu's TTL clears between trials."""
+    from torq.lab import Protocol, Session, StubDAQ, StubDriver
+
+    proto = (
+        Protocol("meow-trial")
+        .mark("ready")
+        .window("adc", duration=100 * ms, channels=("mic",), rate=1000, advance=False)
+        .stimulus(
+            "meow",
+            duration=20 * ms,
+            onset=25 * ms,
+            payload={"who": "Laddu", "line": "ttl0"},
+            advance=False,
+        )
+        .wait(100 * ms)
+        .mark("done")
+    )
+    driver = StubDriver(lines=("ttl0",))
+    daq = StubDAQ(sample_rate=1000)
+    session = Session(proto, isi=50 * ms, name="junnu-block")
+    session.run(clock, trials=3, driver=driver, daq=daq)
+    return {
+        "n_trials": len(session.trials),
+        "origins": [t.origin for t in session.trials],
+        "records": len(daq.records),
+        "ttl0": driver.get_line("ttl0"),
+        "as_dict": session.as_dict(),
+        "now": clock.now,
+    }

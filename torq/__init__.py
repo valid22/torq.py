@@ -4,8 +4,8 @@ Low-level: ``Clock``, ``Time``, ``Dur``, ``yield`` a duration.
 Async: ``async def`` + ``await (~d)`` on the same logical clock (not asyncio).
 Ergonomics: ``with clock:``, ``spork`` / ``now``, ``~d``, ``t ^ d``, ``@every``,
 ``Pat`` / ``p["x-x-"]``, optional ``@shred`` for unary ``+``.
-Lab: ``Protocol``, ``Stimulus``, ``Window`` for timed stimuli and DAQ windows
-(see ``torq.lab``).
+Lab: ``Protocol``, ``Session``, ``Stimulus``, ``Window`` for timed stimuli and
+DAQ windows (see ``torq.lab``).
 """
 
 from torq.clock import Clock, Shred, SimClock
@@ -15,12 +15,14 @@ from torq.lab import (
     DAQDevice,
     Protocol,
     SampleRecord,
+    Session,
     Stimulus,
     StimulusDriver,
     StubDAQ,
     StubDriver,
     Timeline,
     TimelineEvent,
+    TrialResult,
     Window,
 )
 from torq.types import Dur, Time, Wait, minute, ms, samp, second
@@ -32,6 +34,7 @@ __all__ = [
     "Pat",
     "Protocol",
     "SampleRecord",
+    "Session",
     "Shred",
     "ShredCall",
     "ShredFn",
@@ -43,6 +46,7 @@ __all__ = [
     "Time",
     "Timeline",
     "TimelineEvent",
+    "TrialResult",
     "Wait",
     "Window",
     "at",

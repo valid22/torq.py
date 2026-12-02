@@ -18,7 +18,7 @@ from torq import (
     spork, now, wait, until, every, at,
     Pat, p, shred, ShredFn, ShredCall,
     current_clock,
-    Protocol, Stimulus, Window, Timeline, TimelineEvent,
+    Protocol, Session, TrialResult, Stimulus, Window, Timeline, TimelineEvent,
     StimulusDriver, DAQDevice, SampleRecord,
     StubDriver, StubDAQ,
 )
@@ -95,6 +95,8 @@ Shreds may be generators (`yield dur` or `yield ~dur`) or `async def` driven by 
 | `Protocol` | Builder: `.stimulus` / `.window` / `.wait` / `.isi` / `.mark` / `.times` / `.extend` |
 | `Protocol.plan()` | Deterministic offline `Timeline` (no hardware) |
 | `Protocol.play()` / `.run(clock, arm=True)` | Spork edges on the logical clock; optional arm/disarm |
+| `Session(protocol, isi=…)` / `.run(clock, trials=N, arm=True)` | N sequential trials on one clock; arm once; reset stubs between trials |
+| `TrialResult` / `Session.as_dict()` | Per-trial timeline/fired + stub log/record slices; stable offline diffs |
 | `Timeline` / `TimelineEvent` | Sorted edges (`window_open` → `stimulus_on` → `mark` → `stimulus_off` → `window_close`) |
 | `StimulusDriver` / `DAQDevice` | Base hardware interfaces (no-op defaults) |
 | `StubDriver` / `StubDAQ` | Recording stubs — lines, arm/disarm, inject, marks |
