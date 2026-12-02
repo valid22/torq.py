@@ -35,7 +35,7 @@ from torq.audio import AudioEngine, write_wav, has_output_device
 
 - One logical `now` (`Time`) shared across domains. Advancing happens via `yield dur`, `await (~dur)`, `advance`, `run`, or `SimClock.step` / `frame`.
 - Never use `time.sleep` / `asyncio.sleep` for timed waits inside shreds.
-- **Audio:** graph with `>>`, drive params from shreds, `render_while(clock, until=...)` offline or `play_while` if a device exists. STK instruments are torq.py UGens on the sample clock.
+- **Audio:** graph with `>>`, drive params from shreds, `render_while(clock, until=...)` offline or `play_while` if a device exists. STK instruments/effects (Clarinet…Saxofony, NRev, Chorus) are torq.py UGens on the sample clock.
 - **Cues:** `CueSchedule` stamps MIDI/DMX at logical `now`; `events()` is deterministic offline; live sinks: `StubBackend` (DMX frames + note tracking), `MidoBackend`, `CompositeBackend`.
 - **Sim:** `SimClock(dt)` fixed `step(n)` / `on_step`|`on_update`; `frame(elapsed)` accumulator drains updates then `on_render` with `alpha`; replay-stable.
 - **Lab:** `Protocol.plan()` → deterministic offline `Timeline`; `.run(clock)` fires `StimulusDriver` / `DAQDevice` (stubs or hardware) on the same clock.
@@ -47,7 +47,7 @@ from torq.audio import AudioEngine, write_wav, has_output_device
 - `asyncio.run` / event-loop sleeps as a substitute for shreds
 - Driving logical time from wall clock or audio callback into Python
 - Assuming live PortAudio works on headless VMs — check `has_output_device()`
-- Connecting into source UGens (oscillators / STK instruments have no audio inputs)
+- Connecting into source UGens (oscillators / STK instruments have no audio inputs; STK effects do)
 - Peer-language `=>` connect — in torq.py use `>>` / `.to()`
 - `await ~d` without parentheses — must be `await (~d)`
 

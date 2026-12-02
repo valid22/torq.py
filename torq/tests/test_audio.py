@@ -333,6 +333,8 @@ class AudioRenderTest(unittest.TestCase):
             ("Clarinet", lambda e, f: e.Clarinet(f)),
             ("BlowBotl", lambda e, f: e.BlowBotl(f)),
             ("Plucked", lambda e, f: e.Plucked(f)),
+            ("Brass", lambda e, f: e.Brass(f)),
+            ("Saxofony", lambda e, f: e.Saxofony(f)),
         ):
             with self.subTest(name=name):
                 a = render_inst(factory)
@@ -350,3 +352,76 @@ class AudioRenderTest(unittest.TestCase):
         clar.noteOn(0.5)
         buf = engine.render(2400)
         self.assertGreater(float(np.max(np.abs(buf))), 0.05)
+
+    def test_stk_nrev_and_chorus(self):
+        def render_fx(factory, stereo=False):
+            channels = 2 if stereo else 1
+            engine = AudioEngine(48_000, channels=channels)
+            osc = engine.SinOsc(440)
+            fx = factory(engine)
+            osc >> fx >> engine.Gain(0.35) >> engine.dac
+            clock = Clock(sample_rate=48_000)
+
+            def phrase():
+                # dry-ish start then wetter after a shred wake
+                fx.mix = 0.2
+                yield 100 * ms
+                fx.mix = 0.8
+                yield 200 * ms
+
+            clock.spork(phrase())
+            return engine.render_while(clock, until=_zero() + 300 * ms)
+
+        for name, factory in (
+            ("NRev", lambda e: e.NRev(t60=0.8, mix=0.5)),
+            ("Chorus", lambda e: e.Chorus(base_delay=2000, depth=0.3, frequency=2.0, mix=0.5)),
+        ):
+            with self.subTest(name=name):
+                a = render_fx(factory)
+                b = render_fx(factory)
+                self.assertEqual(a.shape, (14400,))
+                np.testing.assert_array_equal(a, b)
+                self.assertGreater(float(np.max(np.abs(a))), 0.05)
+
+        # Stereo path keeps distinct L/R from STK effects
+        engine = AudioEngine(48_000, channels=2)
+        osc = engine.SinOsc(330)
+        rev = engine.NRev(t60=1.2, mix=1.0)
+        osc >> rev >> engine.Gain(0.4) >> engine.dac
+        stereo = engine.render(9600)
+        self.assertEqual(stereo.shape, (9600, 2))
+        self.assertGreater(float(np.max(np.abs(stereo))), 0.02)
+
+        engine2 = AudioEngine(48_000, channels=2)
+        osc2 = engine2.SinOsc(330)
+        chorus = engine2.Chorus(base_delay=1500, depth=0.4, frequency=1.2, mix=1.0)
+        osc2 >> chorus >> engine2.Gain(0.4) >> engine2.dac
+        chor = engine2.render(9600)
+        self.assertEqual(chor.shape, (9600, 2))
+        self.assertGreater(float(np.max(np.abs(chor))), 0.02)
+        # Modulated delay lines should diverge L vs R at some sample.
+        self.assertTrue(bool(np.any(np.abs(chor[:, 0] - chor[:, 1]) > 1e-6)))
+
+        # Parameter setters
+        rev.t60 = 0.5
+        rev.mix = 0.25
+        self.assertAlmostEqual(rev.t60, 0.5)
+        self.assertAlmostEqual(rev.mix, 0.25)
+        chorus.depth = 0.1
+        chorus.frequency = 3.0
+        chorus.mix = 0.4
+        self.assertAlmostEqual(chorus.depth, 0.1)
+        self.assertAlmostEqual(chorus.frequency, 3.0)
+        self.assertAlmostEqual(chorus.mix, 0.4)
+
+        # Dry mix≈0 should track the input closely for a short burst
+        engine3 = AudioEngine(48_000)
+        osc3 = engine3.SinOsc(440)
+        dry = engine3.NRev(t60=1.0, mix=0.0)
+        osc3 >> dry >> engine3.Gain(0.5) >> engine3.dac
+        dry_buf = engine3.render(2400)
+        engine4 = AudioEngine(48_000)
+        osc4 = engine4.SinOsc(440)
+        osc4 >> engine4.Gain(0.5) >> engine4.dac
+        plain = engine4.render(2400)
+        np.testing.assert_allclose(dry_buf, plain, atol=1e-5)

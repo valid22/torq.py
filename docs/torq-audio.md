@@ -12,7 +12,8 @@ Sample-accurate UGens on the strongly timed language. Timing API from [strongly-
 | Filter | `LPF`, `HPF` |
 | Time | `Delay` (`.delay`, `.mix`, `.feedback`) |
 | Space | `Pan` (`pan` in `[-1, 1]`, constant-power) |
-| STK instruments | `Clarinet`, `BlowBotl`, `Plucked` (`noteOn` / `noteOff`, `.freq`) |
+| STK instruments | `Clarinet`, `BlowBotl`, `Plucked`, `Brass`, `Saxofony` (`noteOn` / `noteOff`, `.freq`) |
+| STK effects | `NRev` (`.t60`, `.mix`), `Chorus` (`.depth`, `.frequency`, `.mix`) — mono in → stereo wet |
 | Level / sink | `Gain`, stereo-capable `dac`, `blackhole` |
 
 - Connect with `>>` / `.to()`
@@ -48,7 +49,37 @@ buf = engine.render_while(clock, until=Time(0) + 700 * ms)
 write_wav("clarinet.wav", buf, engine.sample_rate)
 ```
 
-Also: `engine.BlowBotl(freq)`, `engine.Plucked(freq)`.
+Also: `engine.BlowBotl(freq)`, `engine.Plucked(freq)`, `engine.Brass(freq)`, `engine.Saxofony(freq)`.
+
+### STK effects on the same clock
+
+`NRev` and `Chorus` are effect UGens: they take graph audio in, tick STK once per sample, and emit stereo wet (mono engines average L/R at the dac).
+
+```python
+from torq import Clock, Time, ms, spork
+from torq.audio import AudioEngine, write_wav
+
+engine = AudioEngine(48_000, channels=2)
+pluck = engine.Plucked(196)
+rev = engine.NRev(t60=1.4, mix=0.35)
+chorus = engine.Chorus(base_delay=2500, depth=0.25, frequency=1.8, mix=0.4)
+pluck >> chorus >> rev >> engine.Gain(0.3) >> engine.dac
+
+clock = Clock(sample_rate=48_000)
+
+def junnu_room():
+    pluck.noteOn(0.7)
+    yield 400 * ms
+    rev.mix = 0.6
+    yield 400 * ms
+    pluck.noteOff(0.4)
+    yield 500 * ms
+
+with clock:
+    spork(junnu_room)
+buf = engine.render_while(clock, until=Time(0) + 1300 * ms)
+write_wav("room.wav", buf, engine.sample_rate)
+```
 
 **Hard real-time** (PREEMPT_RT / dedicated audio thread priority) is a later profile. Today’s contract still holds: the native fill/play path does **not** call into Python; musical time advances only via shred wakes / `until`. Live PortAudio writes are device I/O waits, not musical sleeps.
 
@@ -56,9 +87,16 @@ Also: `engine.BlowBotl(freq)`, `engine.Plucked(freq)`.
 
 ### Pattern: wrap another STK instrument
 
-1. Copy the instrument’s `.h` / `.cpp` and transitive deps into `torq/native/stk/` (headers already include the common bases used by Clarinet/BlowBotl/Plucked).
+1. Copy the instrument’s `.h` / `.cpp` and transitive deps into `torq/native/stk/` (headers already include the common bases used by Clarinet/BlowBotl/Plucked/Brass/Saxofony).
 2. Add a `KIND_*`, construct `new stk::ThatInstr(...)` in `make_stk_instrument`, tick in `pull`.
 3. Expose a thin Python class subclassing `_StkInstrument` with `>>`, `.freq`, `noteOn`/`noteOff`.
+4. Rebuild with `bash torq/native/build_audio.sh`.
+
+### Pattern: wrap an STK effect
+
+1. Vendor the effect + deps (see `Effect.h`, `Delay.h` for `NRev`; `Chorus` needs `DelayL` / `SineWave`).
+2. Add `KIND_*`, store `stk::Effect*`, tick with mono sum-of-inputs each sample, write stereo `lastOut`.
+3. Expose mix / effect-specific params on a thin Python `UGen` subclass.
 4. Rebuild with `bash torq/native/build_audio.sh`.
 
 See [torq-ugen-roadmap.md](./torq-ugen-roadmap.md) for coverage goals.

@@ -9,8 +9,12 @@
 #include <portaudio.h>
 
 #include "BlowBotl.h"
+#include "Brass.h"
+#include "Chorus.h"
 #include "Clarinet.h"
+#include "NRev.h"
 #include "Plucked.h"
+#include "Saxofony.h"
 #include "Stk.h"
 
 #include <algorithm>
@@ -40,6 +44,10 @@ enum Kind : int {
     KIND_CLARINET = 14,
     KIND_BLOWBOTL = 15,
     KIND_PLUCKED = 16,
+    KIND_BRASS = 17,
+    KIND_SAXOFONY = 18,
+    KIND_NREV = 19,
+    KIND_CHORUS = 20,
 };
 
 enum EnvState : int {
@@ -76,7 +84,8 @@ struct Node {
     int delay_pos;
     std::vector<float>* delay_l;
     std::vector<float>* delay_r;
-    stk::Instrmnt* instrument;  // owned; STK Clarinet / BlowBotl / Plucked
+    stk::Instrmnt* instrument;  // owned; STK instrument sources
+    stk::Effect* effect;        // owned; STK NRev / Chorus
     std::vector<int> inputs;
     long long stamp;
     Frame last;
@@ -99,7 +108,11 @@ static bool is_osc(int kind) {
     return kind == KIND_SINOSC || kind == KIND_TRIOSC || kind == KIND_SAWOSC || kind == KIND_SQROSC;
 }
 static bool is_stk_instrument(int kind) {
-    return kind == KIND_CLARINET || kind == KIND_BLOWBOTL || kind == KIND_PLUCKED;
+    return kind == KIND_CLARINET || kind == KIND_BLOWBOTL || kind == KIND_PLUCKED
+        || kind == KIND_BRASS || kind == KIND_SAXOFONY;
+}
+static bool is_stk_effect(int kind) {
+    return kind == KIND_NREV || kind == KIND_CHORUS;
 }
 static bool is_source(int kind) {
     return is_osc(kind) || kind == KIND_NOISE || is_stk_instrument(kind);
@@ -255,6 +268,24 @@ static Frame pull(Engine* eng, int id) {
             s = static_cast<float>(n.instrument->tick());
         }
         value = {s, s};
+    } else if (is_stk_effect(n.kind)) {
+        // STK effects: mono in → stereo out, still on Torque's sample clock.
+        Frame x = sum_inputs(eng, n);
+        const float mono = 0.5f * (x.l + x.r);
+        float left = mono;
+        float right = mono;
+        if (n.effect != nullptr) {
+            if (n.kind == KIND_NREV) {
+                auto* rev = static_cast<stk::NRev*>(n.effect);
+                left = static_cast<float>(rev->tick(mono, 0));
+                right = static_cast<float>(rev->lastOut(1));
+            } else {
+                auto* chorus = static_cast<stk::Chorus*>(n.effect);
+                left = static_cast<float>(chorus->tick(mono, 0));
+                right = static_cast<float>(chorus->lastOut(1));
+            }
+        }
+        value = {left, right};
     } else if (n.kind == KIND_DAC || n.kind == KIND_BLACKHOLE) {
         value = sum_inputs(eng, n);
     }
@@ -270,6 +301,8 @@ static void free_node_buffers(Node& n) {
     n.delay_r = nullptr;
     delete n.instrument;
     n.instrument = nullptr;
+    delete n.effect;
+    n.effect = nullptr;
 }
 
 static void engine_close_stream(Engine* self) {
@@ -322,6 +355,7 @@ static int add_node(Engine* self, int kind) {
     node.delay_l = nullptr;
     node.delay_r = nullptr;
     node.instrument = nullptr;
+    node.effect = nullptr;
     node.stamp = -1;
     node.last = {0.0f, 0.0f};
     const int id = static_cast<int>(self->nodes->size());
@@ -506,6 +540,10 @@ static PyObject* make_stk_instrument(Engine* self, int kind, PyObject* args) {
             n.instrument = new stk::BlowBotl();
         } else if (kind == KIND_PLUCKED) {
             n.instrument = new stk::Plucked(lowest);
+        } else if (kind == KIND_BRASS) {
+            n.instrument = new stk::Brass(lowest);
+        } else if (kind == KIND_SAXOFONY) {
+            n.instrument = new stk::Saxofony(lowest);
         }
         if (n.instrument == nullptr) {
             PyErr_SetString(PyExc_RuntimeError, "failed to create STK instrument");
@@ -531,6 +569,93 @@ static PyObject* engine_blowbotl(Engine* self, PyObject* args) {
 }
 static PyObject* engine_plucked(Engine* self, PyObject* args) {
     return make_stk_instrument(self, KIND_PLUCKED, args);
+}
+static PyObject* engine_brass(Engine* self, PyObject* args) {
+    return make_stk_instrument(self, KIND_BRASS, args);
+}
+static PyObject* engine_saxofony(Engine* self, PyObject* args) {
+    return make_stk_instrument(self, KIND_SAXOFONY, args);
+}
+
+static PyObject* engine_nrev(Engine* self, PyObject* args) {
+    double t60 = 1.0;
+    double mix = 0.5;
+    if (!PyArg_ParseTuple(args, "|dd", &t60, &mix)) {
+        return nullptr;
+    }
+    if (t60 <= 0.0) {
+        PyErr_SetString(PyExc_ValueError, "NRev T60 must be positive");
+        return nullptr;
+    }
+    if (mix < 0.0 || mix > 1.0) {
+        PyErr_SetString(PyExc_ValueError, "mix must be in [0, 1]");
+        return nullptr;
+    }
+    stk::Stk::setSampleRate(static_cast<stk::StkFloat>(self->sample_rate));
+    try {
+        const int id = add_node(self, KIND_NREV);
+        Node& n = (*self->nodes)[id];
+        n.delay_time = t60;
+        n.mix = mix;
+        auto* rev = new stk::NRev(t60);
+        rev->setEffectMix(mix);
+        rev->clear();
+        n.effect = rev;
+        return PyLong_FromLong(id);
+    } catch (const stk::StkError& err) {
+        PyErr_SetString(PyExc_RuntimeError, err.what());
+        return nullptr;
+    } catch (const std::bad_alloc&) {
+        PyErr_NoMemory();
+        return nullptr;
+    }
+}
+
+static PyObject* engine_chorus(Engine* self, PyObject* args) {
+    double base_delay = 6000.0;
+    double depth = 0.2;
+    double frequency = 1.5;
+    double mix = 0.5;
+    if (!PyArg_ParseTuple(args, "|dddd", &base_delay, &depth, &frequency, &mix)) {
+        return nullptr;
+    }
+    if (base_delay <= 0.0) {
+        PyErr_SetString(PyExc_ValueError, "chorus base_delay must be positive");
+        return nullptr;
+    }
+    if (depth < 0.0 || depth > 1.0) {
+        PyErr_SetString(PyExc_ValueError, "chorus depth must be in [0, 1]");
+        return nullptr;
+    }
+    if (frequency <= 0.0) {
+        PyErr_SetString(PyExc_ValueError, "chorus frequency must be positive");
+        return nullptr;
+    }
+    if (mix < 0.0 || mix > 1.0) {
+        PyErr_SetString(PyExc_ValueError, "mix must be in [0, 1]");
+        return nullptr;
+    }
+    stk::Stk::setSampleRate(static_cast<stk::StkFloat>(self->sample_rate));
+    try {
+        const int id = add_node(self, KIND_CHORUS);
+        Node& n = (*self->nodes)[id];
+        n.width = depth;
+        n.freq = frequency;
+        n.mix = mix;
+        auto* chorus = new stk::Chorus(base_delay);
+        chorus->setModDepth(depth);
+        chorus->setModFrequency(frequency);
+        chorus->setEffectMix(mix);
+        chorus->clear();
+        n.effect = chorus;
+        return PyLong_FromLong(id);
+    } catch (const stk::StkError& err) {
+        PyErr_SetString(PyExc_RuntimeError, err.what());
+        return nullptr;
+    } catch (const std::bad_alloc&) {
+        PyErr_NoMemory();
+        return nullptr;
+    }
 }
 
 static PyObject* engine_pan(Engine* self, PyObject* args) {
@@ -920,15 +1045,24 @@ static PyObject* engine_set_mix(Engine* self, PyObject* args) {
     if (!PyArg_ParseTuple(args, "id", &id, &mix)) {
         return nullptr;
     }
-    if (!valid_id(self, id) || (*self->nodes)[id].kind != KIND_DELAY) {
-        PyErr_SetString(PyExc_TypeError, "cannot set mix on a non-Delay");
+    if (!valid_id(self, id)) {
+        PyErr_SetString(PyExc_TypeError, "cannot set mix on unknown ugen");
+        return nullptr;
+    }
+    const int kind = (*self->nodes)[id].kind;
+    if (kind != KIND_DELAY && !is_stk_effect(kind)) {
+        PyErr_SetString(PyExc_TypeError, "cannot set mix on this ugen");
         return nullptr;
     }
     if (mix < 0 || mix > 1) {
         PyErr_SetString(PyExc_ValueError, "mix must be in [0, 1]");
         return nullptr;
     }
-    (*self->nodes)[id].mix = mix;
+    Node& n = (*self->nodes)[id];
+    n.mix = mix;
+    if (is_stk_effect(kind) && n.effect != nullptr) {
+        n.effect->setEffectMix(mix);
+    }
     Py_RETURN_NONE;
 }
 static PyObject* engine_get_mix(Engine* self, PyObject* args) {
@@ -936,11 +1070,120 @@ static PyObject* engine_get_mix(Engine* self, PyObject* args) {
     if (!PyArg_ParseTuple(args, "i", &id)) {
         return nullptr;
     }
-    if (!valid_id(self, id) || (*self->nodes)[id].kind != KIND_DELAY) {
-        PyErr_SetString(PyExc_TypeError, "cannot get mix on a non-Delay");
+    if (!valid_id(self, id)) {
+        PyErr_SetString(PyExc_TypeError, "cannot get mix on unknown ugen");
+        return nullptr;
+    }
+    const int kind = (*self->nodes)[id].kind;
+    if (kind != KIND_DELAY && !is_stk_effect(kind)) {
+        PyErr_SetString(PyExc_TypeError, "cannot get mix on this ugen");
         return nullptr;
     }
     return PyFloat_FromDouble((*self->nodes)[id].mix);
+}
+
+static PyObject* engine_set_t60(Engine* self, PyObject* args) {
+    int id = 0;
+    double t60 = 1.0;
+    if (!PyArg_ParseTuple(args, "id", &id, &t60)) {
+        return nullptr;
+    }
+    if (!valid_id(self, id) || (*self->nodes)[id].kind != KIND_NREV) {
+        PyErr_SetString(PyExc_TypeError, "cannot set T60 on a non-NRev");
+        return nullptr;
+    }
+    if (t60 <= 0.0) {
+        PyErr_SetString(PyExc_ValueError, "NRev T60 must be positive");
+        return nullptr;
+    }
+    Node& n = (*self->nodes)[id];
+    n.delay_time = t60;
+    if (n.effect != nullptr) {
+        try {
+            static_cast<stk::NRev*>(n.effect)->setT60(t60);
+        } catch (const stk::StkError& err) {
+            PyErr_SetString(PyExc_RuntimeError, err.what());
+            return nullptr;
+        }
+    }
+    Py_RETURN_NONE;
+}
+static PyObject* engine_get_t60(Engine* self, PyObject* args) {
+    int id = 0;
+    if (!PyArg_ParseTuple(args, "i", &id)) {
+        return nullptr;
+    }
+    if (!valid_id(self, id) || (*self->nodes)[id].kind != KIND_NREV) {
+        PyErr_SetString(PyExc_TypeError, "cannot get T60 on a non-NRev");
+        return nullptr;
+    }
+    return PyFloat_FromDouble((*self->nodes)[id].delay_time);
+}
+
+static PyObject* engine_set_mod_depth(Engine* self, PyObject* args) {
+    int id = 0;
+    double depth = 0.0;
+    if (!PyArg_ParseTuple(args, "id", &id, &depth)) {
+        return nullptr;
+    }
+    if (!valid_id(self, id) || (*self->nodes)[id].kind != KIND_CHORUS) {
+        PyErr_SetString(PyExc_TypeError, "cannot set mod depth on a non-Chorus");
+        return nullptr;
+    }
+    if (depth < 0.0 || depth > 1.0) {
+        PyErr_SetString(PyExc_ValueError, "chorus depth must be in [0, 1]");
+        return nullptr;
+    }
+    Node& n = (*self->nodes)[id];
+    n.width = depth;
+    if (n.effect != nullptr) {
+        static_cast<stk::Chorus*>(n.effect)->setModDepth(depth);
+    }
+    Py_RETURN_NONE;
+}
+static PyObject* engine_get_mod_depth(Engine* self, PyObject* args) {
+    int id = 0;
+    if (!PyArg_ParseTuple(args, "i", &id)) {
+        return nullptr;
+    }
+    if (!valid_id(self, id) || (*self->nodes)[id].kind != KIND_CHORUS) {
+        PyErr_SetString(PyExc_TypeError, "cannot get mod depth on a non-Chorus");
+        return nullptr;
+    }
+    return PyFloat_FromDouble((*self->nodes)[id].width);
+}
+
+static PyObject* engine_set_mod_frequency(Engine* self, PyObject* args) {
+    int id = 0;
+    double frequency = 0.0;
+    if (!PyArg_ParseTuple(args, "id", &id, &frequency)) {
+        return nullptr;
+    }
+    if (!valid_id(self, id) || (*self->nodes)[id].kind != KIND_CHORUS) {
+        PyErr_SetString(PyExc_TypeError, "cannot set mod frequency on a non-Chorus");
+        return nullptr;
+    }
+    if (frequency <= 0.0) {
+        PyErr_SetString(PyExc_ValueError, "chorus frequency must be positive");
+        return nullptr;
+    }
+    Node& n = (*self->nodes)[id];
+    n.freq = frequency;
+    if (n.effect != nullptr) {
+        static_cast<stk::Chorus*>(n.effect)->setModFrequency(frequency);
+    }
+    Py_RETURN_NONE;
+}
+static PyObject* engine_get_mod_frequency(Engine* self, PyObject* args) {
+    int id = 0;
+    if (!PyArg_ParseTuple(args, "i", &id)) {
+        return nullptr;
+    }
+    if (!valid_id(self, id) || (*self->nodes)[id].kind != KIND_CHORUS) {
+        PyErr_SetString(PyExc_TypeError, "cannot get mod frequency on a non-Chorus");
+        return nullptr;
+    }
+    return PyFloat_FromDouble((*self->nodes)[id].freq);
 }
 static PyObject* engine_set_feedback(Engine* self, PyObject* args) {
     int id = 0;
@@ -1143,6 +1386,10 @@ static PyMethodDef engine_methods[] = {
     {"clarinet", reinterpret_cast<PyCFunction>(engine_clarinet), METH_VARARGS, nullptr},
     {"blowbotl", reinterpret_cast<PyCFunction>(engine_blowbotl), METH_VARARGS, nullptr},
     {"plucked", reinterpret_cast<PyCFunction>(engine_plucked), METH_VARARGS, nullptr},
+    {"brass", reinterpret_cast<PyCFunction>(engine_brass), METH_VARARGS, nullptr},
+    {"saxofony", reinterpret_cast<PyCFunction>(engine_saxofony), METH_VARARGS, nullptr},
+    {"nrev", reinterpret_cast<PyCFunction>(engine_nrev), METH_VARARGS, nullptr},
+    {"chorus", reinterpret_cast<PyCFunction>(engine_chorus), METH_VARARGS, nullptr},
     {"connect", reinterpret_cast<PyCFunction>(engine_connect), METH_VARARGS, nullptr},
     {"set_freq", reinterpret_cast<PyCFunction>(engine_set_freq), METH_VARARGS, nullptr},
     {"get_freq", reinterpret_cast<PyCFunction>(engine_get_freq), METH_VARARGS, nullptr},
@@ -1163,6 +1410,12 @@ static PyMethodDef engine_methods[] = {
     {"get_delay", reinterpret_cast<PyCFunction>(engine_get_delay), METH_VARARGS, nullptr},
     {"set_mix", reinterpret_cast<PyCFunction>(engine_set_mix), METH_VARARGS, nullptr},
     {"get_mix", reinterpret_cast<PyCFunction>(engine_get_mix), METH_VARARGS, nullptr},
+    {"set_t60", reinterpret_cast<PyCFunction>(engine_set_t60), METH_VARARGS, nullptr},
+    {"get_t60", reinterpret_cast<PyCFunction>(engine_get_t60), METH_VARARGS, nullptr},
+    {"set_mod_depth", reinterpret_cast<PyCFunction>(engine_set_mod_depth), METH_VARARGS, nullptr},
+    {"get_mod_depth", reinterpret_cast<PyCFunction>(engine_get_mod_depth), METH_VARARGS, nullptr},
+    {"set_mod_frequency", reinterpret_cast<PyCFunction>(engine_set_mod_frequency), METH_VARARGS, nullptr},
+    {"get_mod_frequency", reinterpret_cast<PyCFunction>(engine_get_mod_frequency), METH_VARARGS, nullptr},
     {"set_feedback", reinterpret_cast<PyCFunction>(engine_set_feedback), METH_VARARGS, nullptr},
     {"get_feedback", reinterpret_cast<PyCFunction>(engine_get_feedback), METH_VARARGS, nullptr},
     {"render", reinterpret_cast<PyCFunction>(engine_render), METH_VARARGS, nullptr},
