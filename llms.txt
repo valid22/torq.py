@@ -33,11 +33,11 @@ from torq.audio import AudioEngine, write_wav, has_output_device
 
 ## Mental model
 
-- One logical `now` (`Time`) shared across domains. Advancing happens via `yield dur`, `await (~dur)`, `advance`, `run`, or `SimClock.step`.
+- One logical `now` (`Time`) shared across domains. Advancing happens via `yield dur`, `await (~dur)`, `advance`, `run`, or `SimClock.step` / `frame`.
 - Never use `time.sleep` / `asyncio.sleep` for timed waits inside shreds.
 - **Audio:** graph with `>>`, drive params from shreds, `render_while(clock, until=...)` offline or `play_while` if a device exists. STK instruments are torq.py UGens on the sample clock.
 - **Cues:** `CueSchedule` stamps MIDI/DMX at logical `now`; `events()` is deterministic offline; live sinks: `StubBackend` (DMX frames + note tracking), `MidoBackend`, `CompositeBackend`.
-- **Sim:** `SimClock(dt)` fixed-timestep `step(n)` / `on_step`; shreds then hooks at each boundary; replay-stable.
+- **Sim:** `SimClock(dt)` fixed `step(n)` / `on_step`|`on_update`; `frame(elapsed)` accumulator drains updates then `on_render` with `alpha`; replay-stable.
 - **Lab:** `Protocol.plan()` → deterministic offline `Timeline`; `.run(clock)` fires `StimulusDriver` / `DAQDevice` (stubs or hardware) on the same clock.
 
 ## Anti-patterns
@@ -120,6 +120,25 @@ def laddu_hook():
 with sim:
     spork(junnu)
 sim.step(3)
+```
+
+User: “Game-style accumulator frame with update and render.”
+
+```python
+from torq import SimClock, second
+
+sim = SimClock(second / 60)
+
+@sim.on_update
+def junnu_physics():
+    pass
+
+@sim.on_render
+def laddu_draw():
+    blend = sim.alpha  # Fraction in [0, 1)
+
+sim.frame(sim.dt / 2)
+sim.frame(sim.dt + sim.dt / 2)
 ```
 
 User: “Lab stimulus inside a DAQ window.”

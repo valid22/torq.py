@@ -164,6 +164,27 @@ def run_sim_ticks(sim):
     return log
 
 
+def run_sim_frames(sim):
+    """Accumulator frame loop: fixed updates + render alpha (expects a ``SimClock``)."""
+    log = []
+
+    @sim.on_update
+    def junnu_physics():
+        log.append(("update", sim.tick, now()))
+
+    @sim.on_render
+    def laddu_draw():
+        log.append(("render", sim.alpha, sim.accumulator, sim.tick))
+
+    # Half a tick: no update yet; Laddu draws with alpha 1/2.
+    sim.frame(sim.dt / 2)
+    # Another half: one update, alpha returns to 0.
+    sim.frame(sim.dt / 2)
+    # One and a half ticks: one update, leftover alpha 1/2.
+    sim.frame(sim.dt + sim.dt / 2)
+    return log
+
+
 def run_lab_protocol(clock):
     """junnu opens a DAQ window; Laddu's meow is the timed stimulus inside it."""
     from torq.lab import Protocol, StubDAQ, StubDriver

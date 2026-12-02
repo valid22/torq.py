@@ -226,6 +226,27 @@ sim.step(3)
 # junnu @ 0, then junnu @ dt + Laddu hook tick=1, … through tick=3
 ```
 
+## Accumulator frames (update + render)
+
+junnu’s physics runs on fixed `dt`; Laddu draws once per outer `frame` using `alpha` for interpolation. Still logical time — no wall sleep.
+
+```python
+sim = SimClock(second / 60)
+log = []
+
+@sim.on_update
+def junnu_physics():
+    log.append(("update", sim.tick, now()))
+
+@sim.on_render
+def laddu_draw():
+    log.append(("render", sim.alpha, sim.accumulator, sim.tick))
+
+sim.frame(sim.dt / 2)              # render only, alpha 1/2
+sim.frame(sim.dt / 2)              # one update, alpha 0
+sim.frame(sim.dt + sim.dt / 2)      # one update, leftover alpha 1/2
+```
+
 ## Lab protocol — stimulus inside a DAQ window
 
 junnu opens a 100 ms mic window; Laddu’s meow is the timed stimulus inside it. Full guide: [torq-lab.md](./torq-lab.md).

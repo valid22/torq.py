@@ -306,9 +306,15 @@ class SimClock(Clock):
     ``dt`` is an exact ``Dur``. ``step(n)`` advances ``now`` to
     ``(tick + n) * dt`` measured from the origin, so replay does not
     accumulate timing error. At each tick boundary, shreds due at that
-    ``now`` run first (creation order), then ``on_step`` hooks run in
-    registration order. Hooks see the current clock via contextvars, so
-    ``now()`` / ``spork`` work inside them.
+    ``now`` run first (creation order), then ``on_step`` / ``on_update``
+    hooks run in registration order.
+
+    ``frame(elapsed)`` is the classic accumulator loop on logical time:
+    bank ``elapsed``, drain as many fixed updates as fit, then fire
+    ``on_render`` once with interpolation ``alpha``. No wall clock.
+
+    Hooks see the current clock via contextvars, so ``now()`` / ``spork``
+    work inside them.
     """
 
     def __init__(self, dt, sample_rate=48000):
@@ -320,6 +326,8 @@ class SimClock(Clock):
         self._dt = dt
         self._tick = 0
         self._hooks = []
+        self._render_hooks = []
+        self._acc = Dur(0)
         self._stepping = False
 
     @property
@@ -332,11 +340,22 @@ class SimClock(Clock):
         """Completed fixed timesteps (``now`` is ``tick * dt`` when only ``step`` drives)."""
         return self._tick
 
+    @property
+    def accumulator(self):
+        """Leftover ``Dur`` toward the next fixed step (``frame`` only)."""
+        return self._acc
+
+    @property
+    def alpha(self):
+        """Blend factor in ``[0, 1)``: ``accumulator / dt`` for render interpolation."""
+        return self._acc / self._dt
+
     def on_step(self, fn=None):
-        """Register a step hook, or use as ``@sim.on_step``.
+        """Register a fixed-update hook, or use as ``@sim.on_step``.
 
         Hooks run after shreds due at the new tick time, in registration
-        order. Same registrations + same ``step`` count → same replay.
+        order. Same registrations + same ``step`` / ``frame`` sequence →
+        same replay. ``on_update`` is an alias with game-loop naming.
         """
         if fn is None:
             def decorator(hook):
@@ -346,6 +365,28 @@ class SimClock(Clock):
         if not callable(fn):
             raise TypeError("step hook must be callable")
         self._hooks.append(fn)
+        return fn
+
+    def on_update(self, fn=None):
+        """Alias for ``on_step`` — fixed-dt update phase of ``frame`` / ``step``."""
+        return self.on_step(fn)
+
+    def on_render(self, fn=None):
+        """Register a render hook, or use as ``@sim.on_render``.
+
+        Fired once at the end of each ``frame``, after any fixed updates
+        drained from the accumulator. Read ``alpha`` / ``accumulator`` for
+        interpolation. Registration order; replay-stable with the same
+        ``frame`` sequence. Not called by bare ``step``.
+        """
+        if fn is None:
+            def decorator(hook):
+                return self.on_render(hook)
+
+            return decorator
+        if not callable(fn):
+            raise TypeError("render hook must be callable")
+        self._render_hooks.append(fn)
         return fn
 
     def step(self, n=1):
@@ -359,30 +400,83 @@ class SimClock(Clock):
         if self._stepping or self._driving:
             raise RuntimeError("sim step re-entered")
         if n == 0:
-            return
+            return 0
 
         self._stepping = True
         try:
             for _ in range(n):
-                next_tick = self._tick + 1
-                target = Time(0) + next_tick * self._dt
-                self._drive(target)
-                self._tick = next_tick
-                token = push_clock(self)
-                try:
-                    for hook in self._hooks:
-                        hook()
-                finally:
-                    reset_clock(token)
+                self._one_tick()
         finally:
             self._stepping = False
+        return n
 
     def run_ticks(self, n):
         """Alias for ``step(n)``."""
-        self.step(n)
+        return self.step(n)
+
+    def frame(self, elapsed, *, max_steps=None):
+        """Accumulate ``elapsed`` and run the dual update/render cadence.
+
+        1. Add non-negative ``elapsed`` to the accumulator.
+        2. While ``accumulator >= dt`` (and under ``max_steps``): one fixed
+           tick (shreds, then ``on_step`` / ``on_update``), subtract ``dt``.
+        3. Fire ``on_render`` hooks once with leftover ``alpha``.
+
+        Returns how many fixed steps ran this frame. ``max_steps`` caps
+        substeps per frame; leftover time stays in the accumulator so the
+        next ``frame`` can catch up. Does not sleep on the wall clock.
+        """
+        if not isinstance(elapsed, Dur):
+            raise TypeError("frame elapsed must be a Dur")
+        if elapsed.seconds < 0:
+            raise TypeError("cannot frame by a negative duration")
+        if max_steps is not None:
+            if isinstance(max_steps, bool) or not isinstance(max_steps, int):
+                raise TypeError("max_steps must be an int")
+            if max_steps < 0:
+                raise ValueError("max_steps must be non-negative")
+        if getattr(self._tls, "shred", None) is not None:
+            raise TypeError("cannot frame the sim clock from a shred")
+        if self._stepping or self._driving:
+            raise RuntimeError("sim frame re-entered")
+
+        self._stepping = True
+        try:
+            self._acc = self._acc + elapsed
+            steps = 0
+            while self._acc >= self._dt:
+                if max_steps is not None and steps >= max_steps:
+                    break
+                self._one_tick()
+                self._acc = self._acc - self._dt
+                steps += 1
+            self._run_render_hooks()
+            return steps
+        finally:
+            self._stepping = False
+
+    def _one_tick(self):
+        next_tick = self._tick + 1
+        target = Time(0) + next_tick * self._dt
+        self._drive(target)
+        self._tick = next_tick
+        token = push_clock(self)
+        try:
+            for hook in self._hooks:
+                hook()
+        finally:
+            reset_clock(token)
+
+    def _run_render_hooks(self):
+        token = push_clock(self)
+        try:
+            for hook in self._render_hooks:
+                hook()
+        finally:
+            reset_clock(token)
 
     def __repr__(self):
         return (
             f"SimClock(now={self._now}, tick={self._tick}, "
-            f"dt={self._dt}, sample_rate={self.sample_rate})"
+            f"dt={self._dt}, acc={self._acc}, sample_rate={self.sample_rate})"
         )

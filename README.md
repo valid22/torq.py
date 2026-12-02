@@ -6,7 +6,7 @@
 
 **Strongly timed concurrent Python on one logical clock** — audio/synth, MIDI/DMX cues, deterministic sim ticks, and lab protocols share the same rational `Time` / `Dur` timeline.
 
-`now` advances only when shreds yield a duration (or you `advance` / `run` / `SimClock.step`). No wall-clock sleep for logical waits. Timing, cues, sim, and lab ship pure-Python; optional in-process audio builds locally from included sources.
+`now` advances only when shreds yield a duration (or you `advance` / `run` / `SimClock.step` / `frame`). No wall-clock sleep for logical waits. Timing, cues, sim, and lab ship pure-Python; optional in-process audio builds locally from included sources.
 
 > **Status:** research / alpha (`0.1.x`). APIs may evolve. PyPI project **`torqpy`**; import **`torq`**; brand **torq.py**.
 
@@ -92,7 +92,7 @@ write_wav("beep.wav", buf, engine.sample_rate)
 | **Ergonomics** | `with clock:`, `now`, `wait`, `~d`, `t ^ d`, `Pat` / `p["x-x-"]`, `@shred` | Context-local clock; patterns; unary `+` spork |
 | **Audio / synth** | `torq.audio.AudioEngine` | In-process UGens + embedded STK on torq.py’s sample clock; offline WAV; optional PortAudio |
 | **MIDI / DMX cues** | `torq.cues.CueSchedule` | Note/CC/DMX stamps; deterministic `events()`; stub frames / `mido` / composite live sinks |
-| **Sim ticks** | `SimClock(dt)` | Fixed-timestep `step` + `on_step` hooks; replay-stable with shreds |
+| **Sim ticks** | `SimClock(dt)` | Fixed-timestep `step` / accumulator `frame` + update/render hooks; replay-stable |
 | **Lab protocols** | `torq.lab.Protocol` | Stimuli, DAQ windows; `StimulusDriver` / `DAQDevice` stubs for TTL + DAQ |
 
 ### MIDI / DMX cues
@@ -138,6 +138,17 @@ def laddu_hook():
 with sim:
     spork(junnu)
 sim.step(3)
+
+# Accumulator frame: fixed updates + render alpha
+@sim.on_update
+def physics():
+    pass
+
+@sim.on_render
+def draw():
+    blend = sim.alpha   # Fraction in [0, 1)
+
+sim.frame(sim.dt / 2)
 ```
 
 ### Lab protocol
