@@ -4,7 +4,7 @@ ChucK's ``=>`` is not valid Python. Connections use ``>>`` (and ``.to()``)::
 
     osc >> pan >> dac
 
-The native graph (``torque._audio``) owns sample rendering. Offline mono and
+The native graph (``torq._audio``) owns sample rendering. Offline mono and
 stereo render always work. Live PortAudio output works when a device exists;
 ``has_output_device()`` reports availability.
 """
@@ -16,18 +16,18 @@ from array import array
 from fractions import Fraction
 from pathlib import Path
 
-from torque.types import Dur, Time
+from torq.types import Dur, Time
 
 try:
-    from torque import _audio
+    from torq import _audio
 except ImportError as exc:
     raise ImportError(
-        "torque._audio is not built. The pure-Python wheel ships sources only;\n"
+        "torq._audio is not built. The pure-Python wheel ships sources only;\n"
         "build the optional native extension after install:\n"
-        "  bash \"$(python -c 'import torque, pathlib; "
-        "print(pathlib.Path(torque.__file__).parent / \"native\" / \"build_audio.sh\")')\"\n"
+        "  bash \"$(python -c 'import torq, pathlib; "
+        "print(pathlib.Path(torq.__file__).parent / \"native\" / \"build_audio.sh\")')\"\n"
         "Needs g++, python3-dev, and portaudio19-dev (for live I/O).\n"
-        "From a git checkout you can instead run: bash torque/native/build_audio.sh"
+        "From a git checkout you can instead run: bash torq/native/build_audio.sh"
     ) from exc
 
 

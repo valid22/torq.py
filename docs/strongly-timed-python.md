@@ -2,7 +2,7 @@
 
 **torq.py**’s timing model in ordinary Python: no new syntax and no parser. Durations are values, `now` is logical time, and concurrent shreds interleave only when they yield a duration. When junnu yields, Laddu waits his turn. (Peers with similar strong-timing ideas are listed in [compare.md](./compare.md).)
 
-The importable package is `torque` (`pip install torqpy` when published), source and tests under this repo’s `torque/` directory. It does not sleep on the wall clock. This document does not move that core into C++. The Python types and the scheduler tests remain the proof of the semantics.
+The importable package is `torq` (`pip install torqpy` when published), source and tests under this repo’s `torq/` directory. It does not sleep on the wall clock. This document does not move that core into C++. The Python types and the scheduler tests remain the proof of the semantics.
 
 ## Type rules
 
@@ -43,7 +43,7 @@ The waiting shred with the earliest wake time runs next. When two shreds wake at
 ## Public API
 
 ```python
-from torque import Clock, Time, Dur, second, ms, samp, minute
+from torq import Clock, Time, Dur, second, ms, samp, minute
 
 clock = Clock(sample_rate=48_000)   # now is Time zero; second == 48_000 * clock.samp
 
@@ -103,7 +103,7 @@ The low-level API stays: generators, `yield` a `Dur`, `clock.spork`, `clock.run`
 `with clock:` sets a context-local current clock (`contextvars`). Nested clocks push and pop. `clock.run` / `clock.advance` also push for the drive. Module-level helpers bind to whatever is current:
 
 ```python
-from torque import Clock, spork, now, wait, every, second
+from torq import Clock, spork, now, wait, every, second
 
 clock = Clock()
 
@@ -183,14 +183,14 @@ for hit, step in Pat("x-x-", step=200 * ms):
     yield step
 ```
 
-More copy-paste examples (metronome yield/await, two shreds, `+` via `@shred`, patterns, `with clock:`, fixed-timestep `SimClock`): [torque-examples.md](./torque-examples.md). The same flows are in `torque/examples.py`.
+More copy-paste examples (metronome yield/await, two shreds, `+` via `@shred`, patterns, `with clock:`, fixed-timestep `SimClock`): [torq-examples.md](./torq-examples.md). The same flows are in `torq/examples.py`.
 
 ## Fixed-timestep sim ticks (`SimClock`)
 
 `SimClock` is a `Clock` with a fixed positive `Dur` `dt`. Use it when junnu wants game- or animation-style ticks on the same logical timeline as shreds — not wall-clock frames.
 
 ```python
-from torque import SimClock, second, spork
+from torq import SimClock, second, spork
 
 sim = SimClock(second / 60)   # 60 Hz logical ticks
 hits = []
@@ -229,28 +229,28 @@ Either way, the language semantics stay the ones in this document: `Time` and `D
 
 ## C++ extension
 
-`torque/native/vm.cpp` compiles to `torque._vm` with the system C++ compiler. pybind11 is not required, and this does not fork CPython. `g++` is the compiler that has the standard library headers; on this machine `c++` is clang and does not.
+`torq/native/vm.cpp` compiles to `torq._vm` with the system C++ compiler. pybind11 is not required, and this does not fork CPython. `g++` is the compiler that has the standard library headers; on this machine `c++` is clang and does not.
 
 The extension owns the sample counter `now` and the shred wake queue. Wakes are integer sample counts. `spork` assigns a creation id and queues that shred at the current sample. `yield_dur` reschedules it. When two shreds share a wake sample, the smaller creation id runs first. A zero-sample yield is placed after the shreds already waiting at that sample. `pop` returns the next id and the sample `now` has moved to, or nothing if the queue is idle or the next wake is past an until-sample.
 
-Python keeps the generators, `Time`, and `Dur`. `NativeClock` in `torque/native_clock.py` calls `spork`, `pop`, `yield_dur`, and `now_samples`, then runs the generator itself. The extension does not call back into Python, does not open an audio device, and does not sleep. It is invoked on the Python thread. It is not the audio callback described above; that callback would run this same queue without entering Python.
+Python keeps the generators, `Time`, and `Dur`. `NativeClock` in `torq/native_clock.py` calls `spork`, `pop`, `yield_dur`, and `now_samples`, then runs the generator itself. The extension does not call back into Python, does not open an audio device, and does not sleep. It is invoked on the Python thread. It is not the audio callback described above; that callback would run this same queue without entering Python.
 
 A duration must be an integer number of samples at the clock's rate. At 48000 Hz, `second` and `500 * ms` are exact. A duration that falls between samples, such as `ms` at 44100 Hz, is rejected here. The pure Python `Clock` still keeps that value as a rational.
 
 Build from the repo root:
 
 ```bash
-bash torque/native/build_vm.sh
+bash torq/native/build_vm.sh
 # equivalent:
 g++ -std=c++17 -O2 -shared -fPIC $(python3-config --includes) \
-  -o torque/_vm$(python3-config --extension-suffix) \
-  torque/native/vm.cpp
+  -o torq/_vm$(python3-config --extension-suffix) \
+  torq/native/vm.cpp
 ```
 
 ## Lab timing
 
-Timed stimuli, DAQ acquisition windows, and experiment protocols schedule on the same logical clock — see [torque-lab.md](./torque-lab.md). `Protocol.plan()` is a deterministic offline timeline; hardware drivers stay optional stubs.
+Timed stimuli, DAQ acquisition windows, and experiment protocols schedule on the same logical clock — see [torq-lab.md](./torq-lab.md). `Protocol.plan()` is a deterministic offline timeline; hardware drivers stay optional stubs.
 
 ## Audio (v2)
 
-UGens, offline render, and timed parameter changes are documented in [torque-audio.md](./torque-audio.md). The timing API in this document stays the language layer.
+UGens, offline render, and timed parameter changes are documented in [torq-audio.md](./torq-audio.md). The timing API in this document stays the language layer.

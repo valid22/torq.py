@@ -3,8 +3,8 @@
 import unittest
 from unittest import mock
 
-from torque import Clock, Time, ms, second
-from torque.cues import (
+from torq import Clock, Time, ms, second
+from torq.cues import (
     CueBackend,
     CueEvent,
     CueSchedule,
@@ -178,7 +178,7 @@ class CueScheduleTest(unittest.TestCase):
             cues.dmx(2, {5: 0})
 
         with clock:
-            from torque import spork
+            from torq import spork
 
             spork(laddu_blink)
         clock.run()

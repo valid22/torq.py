@@ -51,20 +51,20 @@ Issues = "https://github.com/valid22/torq.py/issues"
 
 # First publish ships a pure-Python wheel. Optional native audio/VM extensions
 # are built after install from the included sources:
-#   bash "$(python -c 'import torque, pathlib; print(pathlib.Path(torque.__file__).parent / "native" / "build_audio.sh")')"
+#   bash "$(python -c 'import torq, pathlib; print(pathlib.Path(torq.__file__).parent / "native" / "build_audio.sh")')"
 # Needs: g++, python3-dev, portaudio19-dev (for live I/O). Offline render needs the same build.
 
 # include-package-data=false so MANIFEST.in can keep tests in the sdist
-# without also stuffing torque/tests into the wheel as package data.
+# without also stuffing torq/tests into the wheel as package data.
 [tool.setuptools]
 include-package-data = false
 
 [tool.setuptools.packages.find]
-include = ["torque*"]
-exclude = ["torque.tests*"]
+include = ["torq*"]
+exclude = ["torq.tests*"]
 
 [tool.setuptools.package-data]
-torque = [
+torq = [
   "native/*.cpp",
   "native/*.sh",
   "native/stk/LICENSE",

@@ -2,8 +2,8 @@
 
 import unittest
 
-from torque import SimClock, Time, ms, now, second, spork
-from torque.examples import run_two_shreds
+from torq import SimClock, Time, ms, now, second, spork
+from torq.examples import run_two_shreds
 
 
 def _zero():

@@ -1,58 +1,50 @@
 # torq.py
 
-**Multi-domain strongly timed Python** — one logical clock for audio/synth, MIDI/DMX cues, deterministic sim ticks, and lab protocols.
+[![PyPI version](https://img.shields.io/pypi/v/torqpy.svg)](https://pypi.org/project/torqpy/)
+[![Python versions](https://img.shields.io/pypi/pyversions/torqpy.svg)](https://pypi.org/project/torqpy/)
+[![License](https://img.shields.io/pypi/l/torqpy.svg)](https://github.com/valid22/torq.py/blob/main/LICENSE)
 
-torq.py advances `now` only when shreds yield a duration (or you `advance` / `run` / `SimClock.step`). It does not sleep on the wall clock. Domains share that clock: optional embedded audio UGens, cue stamps, fixed-timestep sim hooks, and stimulus/DAQ timelines all wake on the same rational `Time`/`Dur` timeline.
+**Strongly timed concurrent Python on one logical clock** — audio/synth, MIDI/DMX cues, deterministic sim ticks, and lab protocols share the same rational `Time` / `Dur` timeline.
 
-| | |
-| --- | --- |
-| **Brand** | torq.py |
-| **PyPI** | `torqpy` |
-| **Import** | `import torque` |
+`now` advances only when shreds yield a duration (or you `advance` / `run` / `SimClock.step`). No wall-clock sleep for logical waits. Timing, cues, sim, and lab ship pure-Python; optional in-process audio builds locally from included sources.
 
-> **Status:** research package. PyPI name `torqpy` (pure-Python wheel for timing/cues/sim/lab; native audio is optional and built locally).
+> **Status:** research / alpha (`0.1.x`). APIs may evolve. PyPI project **`torqpy`**; import **`torq`**; brand **torq.py**.
 
 ## Install
 
 ```bash
 pip install torqpy
-# or from this repo:
-pip install -e .
 ```
 
-Timing, shreds, cues, `SimClock`, and lab protocols need no native build. Audio (`torque.audio`) needs the optional extension:
+```python
+import torq   # package name on PyPI is torqpy; import is torq
+```
+
+Editable checkout:
 
 ```bash
-# after pip install — sources ship inside the package:
-bash "$(python -c 'import torque, pathlib; print(pathlib.Path(torque.__file__).parent / "native" / "build_audio.sh")')"
-# from a git checkout:
-bash torque/native/build_audio.sh
-# needs: g++, python3-dev, portaudio19-dev
+git clone https://github.com/valid22/torq.py.git
+cd torq.py
+pip install -e ".[dev]"
+python3 -m unittest discover -s torq/tests
 ```
 
-```python
-import torque
-from torque.audio import AudioEngine   # after building _audio
+### Optional native audio
+
+Timing / shreds / cues / `SimClock` / lab need **no** native build. `torq.audio` needs the optional extension (sources ship in the wheel):
+
+```bash
+bash "$(python -c 'import torq, pathlib; print(pathlib.Path(torq.__file__).parent / "native" / "build_audio.sh")')"
+# from a git checkout: bash torq/native/build_audio.sh
+# needs: g++, python3-dev, portaudio19-dev (PortAudio for live I/O)
 ```
 
-## Domains at a glance
+## Quickstart
 
-| Domain | Start here | What it does |
-| --- | --- | --- |
-| **Core clock / shreds** | `Clock`, `spork`, `yield` / `await (~d)` | Concurrent logical time in ordinary Python |
-| **Audio / synth** | `torque.audio.AudioEngine` | In-process graph + STK on the same sample clock |
-| **MIDI / DMX cues** | `torque.cues.CueSchedule` | Note/CC/DMX stamps; deterministic offline `events()` |
-| **Sim ticks** | `SimClock(dt)` | Fixed-timestep steps + `on_step` hooks |
-| **Lab protocols** | `torque.lab.Protocol` | Stimuli, DAQ windows, offline `plan()` / live `run()` |
-
-## Hello — each domain
-
-### Timing (no audio)
-
-junnu’s metronome — deterministic, no wall sleep:
+junnu’s four-hit metronome — deterministic, no wall sleep:
 
 ```python
-from torque import Clock, ms, spork
+from torq import Clock, ms, spork
 
 clock = Clock()
 hits = []
@@ -67,13 +59,11 @@ clock.run()
 # hits at 0, 0.5s, 1s, 1.5s
 ```
 
-### Audio / synth
-
-Laddu wants one polite meow. junnu wires a sine, an envelope, and a shred on logical time:
+Laddu’s polite meow on the same clock (after building `_audio`):
 
 ```python
-from torque import Clock, Time, ms, spork
-from torque.audio import AudioEngine, write_wav
+from torq import Clock, Time, ms, spork
+from torq.audio import AudioEngine, write_wav
 
 engine = AudioEngine(48_000)
 osc = engine.SinOsc(440)
@@ -94,11 +84,22 @@ buf = engine.render_while(clock, until=Time(0) + 600 * ms)
 write_wav("beep.wav", buf, engine.sample_rate)
 ```
 
+## Features by domain
+
+| Domain | Entry points | Highlights |
+| --- | --- | --- |
+| **Core clock / shreds** | `Clock`, `Time`, `Dur`, `spork`, `yield` / `await (~d)` | Exact rational time; concurrent shreds in ordinary Python |
+| **Ergonomics** | `with clock:`, `now`, `wait`, `~d`, `t ^ d`, `Pat` / `p["x-x-"]`, `@shred` | Context-local clock; patterns; unary `+` spork |
+| **Audio / synth** | `torq.audio.AudioEngine` | In-process UGens + embedded STK on torq.py’s sample clock; offline WAV; optional PortAudio |
+| **MIDI / DMX cues** | `torq.cues.CueSchedule` | Note/CC/DMX stamps; deterministic `events()`; stub or optional `mido` |
+| **Sim ticks** | `SimClock(dt)` | Fixed-timestep `step` + `on_step` hooks; replay-stable with shreds |
+| **Lab protocols** | `torq.lab.Protocol` | Stimuli, DAQ windows, offline `plan()` / live `run()` |
+
 ### MIDI / DMX cues
 
 ```python
-from torque import Clock, ms, second
-from torque.cues import CueSchedule
+from torq import Clock, ms, second
+from torq.cues import CueSchedule
 
 clock = Clock()
 cues = CueSchedule(clock)
@@ -114,13 +115,13 @@ def junnu_phrase():
 
 clock.spork(junnu_phrase())
 clock.run()
-events = cues.events()   # deterministic offline list
+events = cues.events()  # deterministic offline list
 ```
 
 ### Sim ticks
 
 ```python
-from torque import SimClock, second, spork, now
+from torq import SimClock, second, spork, now
 
 sim = SimClock(second / 60)
 log = []
@@ -142,8 +143,8 @@ sim.step(3)
 ### Lab protocol
 
 ```python
-from torque import Clock, ms
-from torque.lab import Protocol, StubDAQ, StubDriver
+from torq import Clock, ms
+from torq.lab import Protocol, StubDAQ, StubDriver
 
 proto = (
     Protocol("meow-trial")
@@ -154,67 +155,36 @@ proto = (
     .mark("done")
 )
 
-timeline = proto.plan()          # offline, no hardware
+timeline = proto.plan()  # offline, no hardware
 clock = Clock()
-driver, daq = StubDriver(), StubDAQ(sample_rate=1000)
-timeline, fired = proto.run(clock, driver=driver, daq=daq)
+timeline, fired = proto.run(clock, driver=StubDriver(), daq=StubDAQ(sample_rate=1000))
 ```
 
-## Features
-
-- **Logical clock** — `Time` / `Dur` as exact rationals; `samp` ties to an integer sample rate
-- **Shreds** — generator or `async def` + `await (~d)` on torq.py’s runner (not `asyncio`)
-- **Ergonomics** — `with clock:`, `spork` / `now`, `~d`, `t ^ d`, `Pat` / `p["x-x-"]`, `@shred` / `+fn(...)`
-- **MIDI / DMX cues** — note on/off, CC, DMX channel sets; offline `events()`; optional stub / `mido`
-- **Sim ticks** — `SimClock(dt)` fixed-timestep steps + `on_step` hooks; replay-stable with shreds
-- **Lab timing** — `Protocol` / `Stimulus` / `Window` for timed stimuli and DAQ windows
-- **Audio graph** — oscillators, Noise, ADSR, LPF/HPF, Delay, Pan, stereo render/WAV
-- **Embedded STK** — Clarinet, BlowBotl, Plucked tick on torq.py’s sample clock
-- **Optional live I/O** — PortAudio when a device exists; offline always works
-
-## Quick API
-
-| Need | Start here |
-| --- | --- |
-| Types & clock | `from torque import Clock, SimClock, Time, Dur, second, ms, samp` |
-| Context helpers | `spork`, `now`, `wait`, `every`, `Pat`, `p`, `shred` |
-| MIDI / DMX cues | `from torque.cues import CueSchedule, StubBackend, has_mido` |
-| Lab protocols | `from torque.lab import Protocol, Stimulus, Window, StubDAQ` |
-| Audio | `from torque.audio import AudioEngine, write_wav, has_output_device` |
-| Connect UGens | `src >> dst` or `src.to(dst)` |
-| Offline | `engine.render_while(...)` / `cues.events()` / `Protocol.plan()` |
-| Live | `engine.play_while(...)`; cues via stub or `mido`; lab stubs or your hardware |
-
-Full surface: [docs/api.md](docs/api.md).
-
-## Docs
+## Documentation
 
 | Doc | Contents |
 | --- | --- |
+| [docs/api.md](docs/api.md) | Public API surface |
 | [docs/strongly-timed-python.md](docs/strongly-timed-python.md) | Timing model & type rules |
-| [docs/torque-examples.md](docs/torque-examples.md) | Copy-paste timing snippets |
-| [docs/torque-cues.md](docs/torque-cues.md) | MIDI / DMX cue schedules |
-| [docs/torque-lab.md](docs/torque-lab.md) | Stimuli, DAQ windows, protocols |
-| [docs/torque-audio.md](docs/torque-audio.md) | UGens, stereo, live, STK |
-| [docs/torque-ugen-roadmap.md](docs/torque-ugen-roadmap.md) | Coverage roadmap |
-| [docs/compare.md](docs/compare.md) | Related systems |
-| [docs/api.md](docs/api.md) | Public API |
+| [docs/torq-examples.md](docs/torq-examples.md) | Copy-paste timing snippets |
+| [docs/torq-cues.md](docs/torq-cues.md) | MIDI / DMX cue schedules |
+| [docs/torq-lab.md](docs/torq-lab.md) | Stimuli, DAQ windows, protocols |
+| [docs/torq-audio.md](docs/torq-audio.md) | UGens, stereo, live, STK |
+| [docs/torq-ugen-roadmap.md](docs/torq-ugen-roadmap.md) | Audio coverage roadmap |
+| [docs/compare.md](docs/compare.md) | Related systems (peers, not the headline) |
 | [llms.txt](llms.txt) | Agent-oriented install & patterns |
 
-## Build (optional audio extension)
+## Contributing
 
-The published wheel is pure Python. Native sources (`torque/native/`, including vendored STK) are included so you can build `_audio` on the machine that will run audio:
+Issues and PRs welcome at [github.com/valid22/torq.py](https://github.com/valid22/torq.py).
 
 ```bash
-bash "$(python -c 'import torque, pathlib; print(pathlib.Path(torque.__file__).parent / "native" / "build_audio.sh")')"
-# or from a checkout: bash torque/native/build_audio.sh
-# needs: g++, python3-dev, portaudio19-dev
+pip install -e ".[dev]"
+python3 -m unittest discover -s torq/tests
 ```
 
-## Related work (peers)
-
-See [docs/compare.md](docs/compare.md) for related systems and when each is a better fit. Peers include Extempore, Tidal/Strudel, SuperCollider, pyo, ChucK, and Python `asyncio` (wall-clock concurrency — different job).
+Optional native VM clock (used by some tests): `bash torq/native/build_vm.sh`.
 
 ## License
 
-torq.py is Apache-2.0. Vendored STK under `torque/native/stk/` carries its own MIT-style license (Cook & Scavone).
+Apache-2.0. Vendored STK under `torq/native/stk/` carries its own MIT-style license (Cook & Scavone).

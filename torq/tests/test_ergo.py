@@ -2,7 +2,7 @@
 
 import unittest
 
-from torque import (
+from torq import (
     Clock,
     Dur,
     Pat,
@@ -21,7 +21,7 @@ from torque import (
     until,
     wait,
 )
-from torque.native_clock import NativeClock
+from torq.native_clock import NativeClock
 
 
 def _zero():

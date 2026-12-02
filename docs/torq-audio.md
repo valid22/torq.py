@@ -22,11 +22,11 @@ Sample-accurate UGens on the strongly timed language. Timing API from [strongly-
 
 ## STK backend / torq.py–owned clock
 
-Vendored STK (subset under `torque/native/stk/`) is **embedded** in `torque._audio`. Each STK `Instrmnt` is a torq.py source UGen: on every sample of the graph, the node calls `instrument->tick()`. Shreds change `.freq` / `noteOn` / `noteOff` on logical time between render/play blocks — same as first-party UGens.
+Vendored STK (subset under `torq/native/stk/`) is **embedded** in `torq._audio`. Each STK `Instrmnt` is a torq.py source UGen: on every sample of the graph, the node calls `instrument->tick()`. Shreds change `.freq` / `noteOn` / `noteOff` on logical time between render/play blocks — same as first-party UGens.
 
 ```python
-from torque import Clock, Time, ms, spork
-from torque.audio import AudioEngine, write_wav
+from torq import Clock, Time, ms, spork
+from torq.audio import AudioEngine, write_wav
 
 engine = AudioEngine(48_000)
 clar = engine.Clarinet(220)
@@ -56,18 +56,18 @@ Also: `engine.BlowBotl(freq)`, `engine.Plucked(freq)`.
 
 ### Pattern: wrap another STK instrument
 
-1. Copy the instrument’s `.h` / `.cpp` and transitive deps into `torque/native/stk/` (headers already include the common bases used by Clarinet/BlowBotl/Plucked).
+1. Copy the instrument’s `.h` / `.cpp` and transitive deps into `torq/native/stk/` (headers already include the common bases used by Clarinet/BlowBotl/Plucked).
 2. Add a `KIND_*`, construct `new stk::ThatInstr(...)` in `make_stk_instrument`, tick in `pull`.
 3. Expose a thin Python class subclassing `_StkInstrument` with `>>`, `.freq`, `noteOn`/`noteOff`.
-4. Rebuild with `bash torque/native/build_audio.sh`.
+4. Rebuild with `bash torq/native/build_audio.sh`.
 
-See [torque-ugen-roadmap.md](./torque-ugen-roadmap.md) for coverage goals.
+See [torq-ugen-roadmap.md](./torq-ugen-roadmap.md) for coverage goals.
 
 ## Stereo offline WAV
 
 ```python
-from torque import second
-from torque.audio import AudioEngine, write_wav
+from torq import second
+from torq.audio import AudioEngine, write_wav
 
 engine = AudioEngine(48_000, channels=2)
 osc = engine.SinOsc(440)
@@ -80,7 +80,7 @@ write_wav("stereo-beep.wav", buf, engine.sample_rate)
 ## Live output (PortAudio)
 
 ```python
-from torque.audio import AudioEngine, has_output_device
+from torq.audio import AudioEngine, has_output_device
 
 if not has_output_device():
     raise SystemExit("no audio device — use offline render_while / write_wav")
@@ -95,12 +95,12 @@ engine.play_while(clock, until=...)
 ## Build
 
 ```bash
-bash torque/native/build_audio.sh
+bash torq/native/build_audio.sh
 # equivalent:
 g++ -std=c++17 -O2 -shared -fPIC $(python3-config --includes) \
-  -Itorque/native/stk/include \
-  -o torque/_audio$(python3-config --extension-suffix) \
-  torque/native/audio.cpp torque/native/stk/src/*.cpp -lportaudio
+  -Itorq/native/stk/include \
+  -o torq/_audio$(python3-config --extension-suffix) \
+  torq/native/audio.cpp torq/native/stk/src/*.cpp -lportaudio
 ```
 
 Requires `portaudio19-dev` for live. STK is vendored (no system STK package).

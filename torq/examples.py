@@ -1,11 +1,11 @@
-"""Copy-paste examples matching docs/torque-examples.md.
+"""Copy-paste examples matching docs/torq-examples.md.
 
 Each ``run_*`` takes any clock with ``spork``, ``run``, and ``now`` (or uses
 the current clock via ``with clock:``).
 """
 
-from torque.ergo import now, p, shred, spork
-from torque.types import Time, ms, second
+from torq.ergo import now, p, shred, spork
+from torq.types import Time, ms, second
 
 
 def run_metronome(clock):
@@ -127,7 +127,7 @@ def demo_wake_time():
 
 def run_cue_phrase(clock):
     """MIDI/DMX cue phrase stamped on logical time; returns ``cues.events()``."""
-    from torque.cues import CueSchedule
+    from torq.cues import CueSchedule
 
     cues = CueSchedule(clock)
 
@@ -166,7 +166,7 @@ def run_sim_ticks(sim):
 
 def run_lab_protocol(clock):
     """junnu opens a DAQ window; Laddu's meow is the timed stimulus inside it."""
-    from torque.lab import Protocol, StubDAQ, StubDriver
+    from torq.lab import Protocol, StubDAQ, StubDriver
 
     proto = (
         Protocol("meow-trial")

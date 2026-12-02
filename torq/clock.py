@@ -11,13 +11,13 @@ import inspect
 import queue
 import threading
 
-from torque.context import clock_scope, push_clock, reset_clock
-from torque.types import Dur, Time, minute as _minute, ms as _ms, second as _second
+from torq.context import clock_scope, push_clock, reset_clock
+from torq.types import Dur, Time, minute as _minute, ms as _ms, second as _second
 
 
 def _unwrap(obj):
     """Unwrap ``@shred`` wrappers; leave callables/generators/coroutines as-is."""
-    inner = getattr(obj, "__torque_fn__", None)
+    inner = getattr(obj, "__torq_fn__", None)
     return obj if inner is None else inner
 
 
@@ -127,7 +127,7 @@ class Clock:
         shred.thread = threading.Thread(
             target=ctx.run,
             args=(start,),
-            name=f"torque-shred-{shred.index}",
+            name=f"torq-shred-{shred.index}",
             daemon=True,
         )
         shred.thread.start()
@@ -171,7 +171,7 @@ class Clock:
         self._out.put(("advanced", caller, None))
         cmd = caller.inbox.get()
         if cmd != "resume":
-            raise RuntimeError(f"torque shred resumed with {cmd!r}")
+            raise RuntimeError(f"torq shred resumed with {cmd!r}")
 
     def _drive(self, until=None):
         if self._driving:
@@ -199,7 +199,7 @@ class Clock:
         shred.inbox.put("resume" if shred.mode == "advance" else "run")
         kind, sender, payload = self._out.get()
         if sender is not shred:
-            raise RuntimeError("torque scheduler desynchronized")
+            raise RuntimeError("torq scheduler desynchronized")
         if kind == "error":
             raise payload
         if kind == "done":
@@ -211,7 +211,7 @@ class Clock:
             shred.mode = "yield"
             self._accept_yield(shred, payload)
             return
-        raise RuntimeError(f"torque scheduler saw {kind!r}")
+        raise RuntimeError(f"torq scheduler saw {kind!r}")
 
     def _resume_async(self, shred):
         """Step a coroutine until it awaits Wait/Dur or finishes.

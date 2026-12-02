@@ -4,14 +4,14 @@
 | --- | --- |
 | Brand | **torq.py** |
 | PyPI | `pip install torqpy` |
-| Import | `import torque` / `from torque.cues` / `from torque.lab` / `from torque.audio` |
+| Import | `import torq` / `from torq.cues` / `from torq.lab` / `from torq.audio` |
 
-**Multi-domain strongly timed library** on one logical clock. Importable package: `torque` (core timing, `SimClock`, lab re-exports), `torque.cues` (MIDI/DMX schedules), `torque.lab` (protocols), and `torque.audio` (graph). Built native extensions: `torque._vm` (optional native clock), `torque._audio` (UGens / STK / PortAudio).
+**Multi-domain strongly timed library** on one logical clock. Importable package: `torq` (core timing, `SimClock`, lab re-exports), `torq.cues` (MIDI/DMX schedules), `torq.lab` (protocols), and `torq.audio` (graph). Built native extensions: `torq._vm` (optional native clock), `torq._audio` (UGens / STK / PortAudio).
 
-## `torque` — timing
+## `torq` — timing
 
 ```python
-from torque import (
+from torq import (
     Clock, SimClock, Shred,
     Time, Dur, Wait,
     second, ms, samp, minute,
@@ -62,7 +62,7 @@ Subclass of `Clock` for games / animation-style ticks. Same shred wake order; ad
 
 At each boundary: shreds at that `now` (creation order), then hooks (registration order). Replay-stable for the same sporks, hooks, and step count. Hooks bind the current clock so `now()` / `spork` work. No audio required.
 
-### Ergonomics (`torque.ergo` / re-exported)
+### Ergonomics (`torq.ergo` / re-exported)
 
 | Symbol | Meaning |
 | --- | --- |
@@ -78,9 +78,9 @@ Shreds may be generators (`yield dur` or `yield ~dur`) or `async def` driven by 
 
 ### Native clock
 
-`torque.native_clock` exposes a C++-backed clock matching Python semantics when `torque._vm` is built. Same public timing ideas; see tests under `torque/tests/test_native.py`.
+`torq.native_clock` exposes a C++-backed clock matching Python semantics when `torq._vm` is built. Same public timing ideas; see tests under `torq/tests/test_native.py`.
 
-### Lab timing (`torque.lab` / re-exported)
+### Lab timing (`torq.lab` / re-exported)
 
 | Symbol | Meaning |
 | --- | --- |
@@ -94,10 +94,10 @@ Shreds may be generators (`yield dur` or `yield ~dur`) or `async def` driven by 
 
 ---
 
-## `torque.cues` — MIDI / DMX
+## `torq.cues` — MIDI / DMX
 
 ```python
-from torque.cues import (
+from torq.cues import (
     CueSchedule, CueEvent, CueBackend,
     StubBackend, MidoBackend, has_mido,
 )
@@ -118,17 +118,17 @@ Cue stamps ride Torque’s logical clock (shreds + `yield` / `await (~d)`). Offl
 | `MidoBackend` | Optional live MIDI via `mido` (`has_mido()`) |
 | `CueEvent` | One stamped cue (`kind`, MIDI/DMX fields, `index`) |
 
-See [torque-cues.md](./torque-cues.md).
+See [torq-cues.md](./torq-cues.md).
 
 ---
 
-## `torque.audio` — graph
+## `torq.audio` — graph
 
 ```python
-from torque.audio import AudioEngine, write_wav, has_output_device
+from torq.audio import AudioEngine, write_wav, has_output_device
 ```
 
-Requires built `torque._audio` (`bash torque/native/build_audio.sh`).
+Requires built `torq._audio` (`bash torq/native/build_audio.sh`).
 
 ### `AudioEngine(sample_rate=48000, channels=1|2)`
 
@@ -167,9 +167,9 @@ Sources (oscs, Noise, STK instruments) do not accept audio inputs.
 ## See also
 
 - [strongly-timed-python.md](./strongly-timed-python.md) — semantics (includes `SimClock`)
-- [torque-examples.md](./torque-examples.md) — timing snippets
-- [torque-cues.md](./torque-cues.md) — MIDI / DMX cue schedules
-- [torque-lab.md](./torque-lab.md) — stimuli / DAQ windows / protocols
-- [torque-audio.md](./torque-audio.md) — audio / STK / live
-- [torque-ugen-roadmap.md](./torque-ugen-roadmap.md) — coverage plan
+- [torq-examples.md](./torq-examples.md) — timing snippets
+- [torq-cues.md](./torq-cues.md) — MIDI / DMX cue schedules
+- [torq-lab.md](./torq-lab.md) — stimuli / DAQ windows / protocols
+- [torq-audio.md](./torq-audio.md) — audio / STK / live
+- [torq-ugen-roadmap.md](./torq-ugen-roadmap.md) — coverage plan
 - [compare.md](./compare.md) — peers

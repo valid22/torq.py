@@ -3,7 +3,7 @@
 import unittest
 from fractions import Fraction
 
-from torque import Dur, Time, minute, ms, samp, second
+from torq import Dur, Time, minute, ms, samp, second
 
 
 class TypeRulesTest(unittest.TestCase):

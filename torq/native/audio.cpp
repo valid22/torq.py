@@ -1190,7 +1190,7 @@ static PyModuleDef moduledef = {
 };
 
 PyMODINIT_FUNC PyInit__audio(void) {
-    EngineType.tp_name = "torque._audio.Engine";
+    EngineType.tp_name = "torq._audio.Engine";
     EngineType.tp_basicsize = sizeof(Engine);
     EngineType.tp_dealloc = reinterpret_cast<destructor>(engine_dealloc);
     EngineType.tp_flags = Py_TPFLAGS_DEFAULT;

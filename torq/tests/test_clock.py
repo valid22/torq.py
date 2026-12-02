@@ -5,8 +5,8 @@ import time
 import unittest
 from pathlib import Path
 
-from torque import Clock, Time, minute, ms, samp, second
-from torque.examples import run_metronome, run_two_shreds
+from torq import Clock, Time, minute, ms, samp, second
+from torq.examples import run_metronome, run_two_shreds
 
 
 def _zero():
@@ -225,7 +225,7 @@ class ClockTest(unittest.TestCase):
             frame = sys._getframe()
             while frame is not None:
                 filename = frame.f_code.co_filename.replace("\\", "/")
-                if "/torque/" in filename and "/tests/" not in filename:
+                if "/torq/" in filename and "/tests/" not in filename:
                     return filename
                 frame = frame.f_back
             return None

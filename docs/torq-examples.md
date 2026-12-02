@@ -1,11 +1,11 @@
 # torq.py examples
 
-Copy-paste snippets for strongly timed Python. Full design: [strongly-timed-python.md](./strongly-timed-python.md). Runnable helpers live in `torque/examples.py`.
+Copy-paste snippets for strongly timed Python. Full design: [strongly-timed-python.md](./strongly-timed-python.md). Runnable helpers live in `torq/examples.py`.
 
 Import once:
 
 ```python
-from torque import (
+from torq import (
     Clock, SimClock, Time, Dur, Wait,
     second, ms, samp, minute,
     spork, now, wait, until, every, at, shred, Pat, p,
@@ -169,10 +169,10 @@ clock.advance(second)
 
 ## MIDI / DMX cues
 
-junnu stamps notes and a DMX bump on the same logical clock. Offline `events()` is deterministic. Full surface: [torque-cues.md](./torque-cues.md).
+junnu stamps notes and a DMX bump on the same logical clock. Offline `events()` is deterministic. Full surface: [torq-cues.md](./torq-cues.md).
 
 ```python
-from torque.cues import CueSchedule
+from torq.cues import CueSchedule
 
 clock = Clock()
 cues = CueSchedule(clock)
@@ -216,11 +216,11 @@ sim.step(3)
 
 ## Lab protocol — stimulus inside a DAQ window
 
-junnu opens a 100 ms mic window; Laddu’s meow is the timed stimulus inside it. Full guide: [torque-lab.md](./torque-lab.md).
+junnu opens a 100 ms mic window; Laddu’s meow is the timed stimulus inside it. Full guide: [torq-lab.md](./torq-lab.md).
 
 ```python
-from torque import Clock, ms
-from torque.lab import Protocol, StubDAQ, StubDriver
+from torq import Clock, ms
+from torq.lab import Protocol, StubDAQ, StubDriver
 
 proto = (
     Protocol("meow-trial")

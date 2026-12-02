@@ -2,8 +2,8 @@
 
 import unittest
 
-from torque import Clock, SimClock, Time, ms, second
-from torque.examples import (
+from torq import Clock, SimClock, Time, ms, second
+from torq.examples import (
     demo_wake_time,
     run_cue_phrase,
     run_lab_protocol,
