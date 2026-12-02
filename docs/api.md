@@ -12,7 +12,7 @@ Importable package: `torque` (timing), `torque.cues` (MIDI/DMX schedules), and `
 
 ```python
 from torque import (
-    Clock, Shred,
+    Clock, SimClock, Shred,
     Time, Dur, Wait,
     second, ms, samp, minute,
     spork, now, wait, until, every, at,
@@ -45,6 +45,20 @@ Legal arithmetic: `time±dur`, `time−time→dur`, `dur±dur`, `dur*number`, `d
 | `.advance(dur)` | Move `now` forward, run due shreds |
 | `.next_wake` | Next scheduled wake or `None` |
 | context manager | Binds module `spork` / `now` via contextvars |
+
+### `SimClock` (fixed-timestep)
+
+Subclass of `Clock` for games / animation-style ticks. Same shred wake order; advances in exact multiples of a fixed `Dur`.
+
+| Member | Meaning |
+| --- | --- |
+| `SimClock(dt, sample_rate=48000)` | `dt` must be a positive `Dur` |
+| `.dt` | Fixed timestep |
+| `.tick` | Completed steps (`now == tick * dt` when only `step` drives) |
+| `.on_step(fn)` / `@sim.on_step` | Register hook; runs after shreds due at the new tick time |
+| `.step(n=1)` / `.run_ticks(n)` | Advance `n` fixed steps (shreds, then hooks, each tick) |
+
+At each boundary: shreds at that `now` (creation order), then hooks (registration order). Replay-stable for the same sporks, hooks, and step count. Hooks bind the current clock so `now()` / `spork` work. No audio required.
 
 ### Ergonomics (`torque.ergo` / re-exported)
 
@@ -138,7 +152,7 @@ Sources (oscs, Noise, STK instruments) do not accept audio inputs.
 
 ## See also
 
-- [strongly-timed-python.md](./strongly-timed-python.md) — semantics
+- [strongly-timed-python.md](./strongly-timed-python.md) — semantics (includes `SimClock`)
 - [torque-examples.md](./torque-examples.md) — timing snippets
 - [torque-cues.md](./torque-cues.md) — MIDI / DMX cue schedules
 - [torque-audio.md](./torque-audio.md) — audio / STK / live

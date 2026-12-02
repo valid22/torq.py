@@ -6,7 +6,7 @@ Import once:
 
 ```python
 from torque import (
-    Clock, Time, Dur, Wait,
+    Clock, SimClock, Time, Dur, Wait,
     second, ms, samp, minute,
     spork, now, wait, until, every, at, shred, Pat, p,
 )
@@ -189,4 +189,27 @@ def junnu_phrase():
 clock.spork(junnu_phrase())
 clock.run()
 events = cues.events()
+```
+
+## Fixed-timestep `SimClock`
+
+Laddu wants 60 logical ticks a second. Shreds wake on the same clock; step hooks run after shreds at each boundary — creation order, then registration order. Replay matches when the sporks and hooks match.
+
+```python
+sim = SimClock(second / 60)
+log = []
+
+def junnu():
+    while True:
+        log.append(("junnu", sim.now))
+        yield sim.dt
+
+@sim.on_step
+def laddu_hook():
+    log.append(("Laddu", now(), sim.tick))
+
+with sim:
+    spork(junnu)
+sim.step(3)
+# junnu @ 0, then junnu @ dt + Laddu hook tick=1, … through tick=3
 ```

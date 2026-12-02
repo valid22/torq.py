@@ -183,7 +183,33 @@ for hit, step in Pat("x-x-", step=200 * ms):
     yield step
 ```
 
-More copy-paste examples (metronome yield/await, two shreds, `+` via `@shred`, patterns, `with clock:`): [torque-examples.md](./torque-examples.md). The same flows are in `torque/examples.py`.
+More copy-paste examples (metronome yield/await, two shreds, `+` via `@shred`, patterns, `with clock:`, fixed-timestep `SimClock`): [torque-examples.md](./torque-examples.md). The same flows are in `torque/examples.py`.
+
+## Fixed-timestep sim ticks (`SimClock`)
+
+`SimClock` is a `Clock` with a fixed positive `Dur` `dt`. Use it when junnu wants game- or animation-style ticks on the same logical timeline as shreds — not wall-clock frames.
+
+```python
+from torque import SimClock, second, spork
+
+sim = SimClock(second / 60)   # 60 Hz logical ticks
+hits = []
+
+def pulse():
+    while True:
+        hits.append(sim.now)
+        yield sim.dt
+
+@sim.on_step
+def after_shreds():
+    # runs after shreds due at this tick; now() / spork work here
+    pass
+
+sim.spork(pulse())
+sim.step(120)                 # now == 2 * second, tick == 120
+```
+
+`step(n)` (alias `run_ticks`) drives `now` to `(tick + n) * dt` from the origin, so timing does not accumulate error. At each boundary, shreds due at that `now` run first (creation order), then `on_step` hooks run in registration order. The same sporks, the same hooks, and the same step count replay to the same trace. Ordinary `run` / `advance` still work; prefer `step` when you want the tick counter and hook phase.
 
 ## What the Python core promises
 

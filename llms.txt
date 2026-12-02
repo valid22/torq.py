@@ -23,7 +23,7 @@ from torque.audio import AudioEngine
 ## Core imports
 
 ```python
-from torque import Clock, Time, Dur, second, ms, samp, minute
+from torque import Clock, SimClock, Time, Dur, second, ms, samp, minute
 from torque import spork, now, wait, until, every, at, Pat, p, shred
 from torque.cues import CueSchedule, StubBackend, has_mido
 from torque.audio import AudioEngine, write_wav, has_output_device
@@ -32,6 +32,7 @@ from torque.audio import AudioEngine, write_wav, has_output_device
 ## Mental model
 
 - `Clock.now` is logical time (`Time`), starts at 0. Advancing happens via `yield dur`, `await (~dur)`, `advance`, or `run`.
+- `SimClock(dt)` adds fixed-timestep `step(n)` / `on_step` hooks for games/animation; shreds then hooks at each boundary; replay-stable.
 - Never use `time.sleep` / `asyncio.sleep` for musical waits inside shreds.
 - Cues: `CueSchedule` stamps MIDI/DMX at logical `now`; `events()` is deterministic offline; optional `StubBackend` / `mido`.
 - Audio: build a graph with `>>`, drive params from shreds, `render_while(clock, until=...)` offline or `play_while` if a device exists.

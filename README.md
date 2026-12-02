@@ -86,6 +86,7 @@ clock.run()
 
 - **Logical clock** — `Time` / `Dur` as exact rationals; `samp` ties to an integer sample rate
 - **Shreds** — generator or `async def` + `await (~d)` on torq.py’s runner (not `asyncio`)
+- **Sim ticks** — `SimClock(dt)` fixed-timestep steps + `on_step` hooks; replay-stable with shreds
 - **Ergonomics** — `with clock:`, `spork` / `now`, `~d`, `t ^ d`, `Pat` / `p["x-x-"]`, `@every`
 - **MIDI / DMX cues** — note on/off, CC, DMX channel sets stamped on the logical clock; deterministic offline `events()`; optional stub / `mido` live backend
 - **Audio graph** — oscillators, Noise, ADSR, LPF/HPF, Delay, Pan, stereo render/WAV
@@ -96,7 +97,7 @@ clock.run()
 
 | Need | Start here |
 | --- | --- |
-| Types & clock | `from torque import Clock, Time, Dur, second, ms, samp` |
+| Types & clock | `from torque import Clock, SimClock, Time, Dur, second, ms, samp` |
 | Context helpers | `spork`, `now`, `wait`, `every`, `Pat`, `p` |
 | MIDI / DMX cues | `from torque.cues import CueSchedule, StubBackend, has_mido` |
 | Audio | `from torque.audio import AudioEngine, write_wav, has_output_device` |

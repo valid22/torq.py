@@ -298,3 +298,91 @@ class Clock:
 
     def __repr__(self):
         return f"Clock(now={self._now}, sample_rate={self.sample_rate})"
+
+
+class SimClock(Clock):
+    """Fixed-timestep logical clock for games and animation-style ticks.
+
+    ``dt`` is an exact ``Dur``. ``step(n)`` advances ``now`` to
+    ``(tick + n) * dt`` measured from the origin, so replay does not
+    accumulate timing error. At each tick boundary, shreds due at that
+    ``now`` run first (creation order), then ``on_step`` hooks run in
+    registration order. Hooks see the current clock via contextvars, so
+    ``now()`` / ``spork`` work inside them.
+    """
+
+    def __init__(self, dt, sample_rate=48000):
+        super().__init__(sample_rate=sample_rate)
+        if not isinstance(dt, Dur):
+            raise TypeError("sim dt must be a Dur")
+        if dt.seconds <= 0:
+            raise ValueError("sim dt must be positive")
+        self._dt = dt
+        self._tick = 0
+        self._hooks = []
+        self._stepping = False
+
+    @property
+    def dt(self):
+        """Fixed timestep duration."""
+        return self._dt
+
+    @property
+    def tick(self):
+        """Completed fixed timesteps (``now`` is ``tick * dt`` when only ``step`` drives)."""
+        return self._tick
+
+    def on_step(self, fn=None):
+        """Register a step hook, or use as ``@sim.on_step``.
+
+        Hooks run after shreds due at the new tick time, in registration
+        order. Same registrations + same ``step`` count → same replay.
+        """
+        if fn is None:
+            def decorator(hook):
+                return self.on_step(hook)
+
+            return decorator
+        if not callable(fn):
+            raise TypeError("step hook must be callable")
+        self._hooks.append(fn)
+        return fn
+
+    def step(self, n=1):
+        """Advance ``n`` fixed timesteps, running shreds then step hooks each tick."""
+        if isinstance(n, bool) or not isinstance(n, int):
+            raise TypeError("step count must be an int")
+        if n < 0:
+            raise ValueError("step count must be non-negative")
+        if getattr(self._tls, "shred", None) is not None:
+            raise TypeError("cannot step the sim clock from a shred")
+        if self._stepping or self._driving:
+            raise RuntimeError("sim step re-entered")
+        if n == 0:
+            return
+
+        self._stepping = True
+        try:
+            for _ in range(n):
+                next_tick = self._tick + 1
+                target = Time(0) + next_tick * self._dt
+                self._drive(target)
+                self._tick = next_tick
+                token = push_clock(self)
+                try:
+                    for hook in self._hooks:
+                        hook()
+                finally:
+                    reset_clock(token)
+        finally:
+            self._stepping = False
+
+    def run_ticks(self, n):
+        """Alias for ``step(n)``."""
+        self.step(n)
+
+    def __repr__(self):
+        return (
+            f"SimClock(now={self._now}, tick={self._tick}, "
+            f"dt={self._dt}, sample_rate={self.sample_rate})"
+        )

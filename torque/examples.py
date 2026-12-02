@@ -143,3 +143,22 @@ def run_cue_phrase(clock):
     clock.spork(junnu_phrase())
     clock.run()
     return cues.events()
+
+
+def run_sim_ticks(sim):
+    """Fixed-timestep shred + ``on_step`` hook (expects a ``SimClock``)."""
+    log = []
+
+    def junnu():
+        while True:
+            log.append(("junnu", sim.now))
+            yield sim.dt
+
+    @sim.on_step
+    def laddu_hook():
+        log.append(("Laddu", now(), sim.tick))
+
+    with sim:
+        spork(junnu)
+    sim.step(3)
+    return log
