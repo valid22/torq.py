@@ -1,0 +1,90 @@
+# Lab timing — stimuli, DAQ windows, protocols
+
+Scientific-instrument helpers on the same logical clock as musical shreds.
+`Stimulus`, `Window`, and `Protocol` live in `torque.lab` (also re-exported from
+`torque`). Hardware drivers are optional stubs; `Protocol.plan()` always builds
+a deterministic offline `Timeline` with no devices.
+
+## Imports
+
+```python
+from torque import Clock, ms, second
+from torque.lab import Protocol, Stimulus, Window, Timeline, StubDriver, StubDAQ
+# or: from torque import Protocol, Stimulus, Window, StubDriver, StubDAQ
+```
+
+## Mental model
+
+| Piece | Role |
+| --- | --- |
+| `Stimulus` | Named onset + duration (+ optional payload) |
+| `Window` | DAQ acquisition interval (channels, optional rate) |
+| `Protocol` | Sequence builder — cursor, waits/ISIs, marks, `times`/`extend` |
+| `Timeline` | Sorted offline edges: open/on/mark/off/close |
+| `StubDriver` / `StubDAQ` | Record edges / fill zero buffers — swap for real TTL/ADC later |
+
+Same wake rules as shreds: rational `Time`/`Dur`, no wall sleep. At one instant,
+edges sort `window_open` → `stimulus_on` → `mark` → `stimulus_off` → `window_close`
+so an acquisition window can bracket a stimulus cleanly.
+
+## junnu’s trial — plan without hardware
+
+junnu wants a 100 ms mic window with Laddu’s 20 ms meow inside it:
+
+```python
+proto = (
+    Protocol("meow-trial")
+    .mark("ready")
+    .window("adc", duration=100 * ms, channels=("mic",), rate=1000, advance=False)
+    .stimulus(
+        "meow",
+        duration=20 * ms,
+        onset=25 * ms,
+        payload={"who": "Laddu"},
+        advance=False,
+    )
+    .wait(100 * ms)
+    .mark("done")
+)
+
+timeline = proto.plan()   # pure data — no clock, no devices
+# ready@0, window_open@0, stimulus_on@25ms, stimulus_off@45ms,
+# window_close@100ms, done@100ms
+```
+
+`onset=` / `start=` place events relative to the protocol origin. Default
+placement uses the write cursor. `advance=False` keeps overlapping steps from
+pushing the cursor past a longer sibling.
+
+## Run on the clock with stubs
+
+```python
+clock = Clock()
+driver = StubDriver()
+daq = StubDAQ(sample_rate=1000)
+timeline, fired = proto.run(clock, driver=driver, daq=daq)
+# fired matches timeline; daq.buffers["adc"][0]["samples"] has 100 stub zeros
+# clock.now == 100ms
+```
+
+Or spork the generator yourself:
+
+```python
+with clock:
+    clock.spork(proto.play(driver=driver, daq=daq))
+clock.run()
+```
+
+## Blocks and repeats
+
+```python
+trial = Protocol("trial").stimulus("flash", duration=10 * ms).isi(40 * ms)
+block = trial.times(3)          # 150 ms total, three flashes
+block.extend(Protocol("tail").mark("done"))
+```
+
+## Hardware later
+
+Replace `StubDriver.stimulus_on/off` and `StubDAQ.window_open/close` with your
+TTL, LED, audio, or ADC backend. Timing stays on Torque’s clock either way —
+`plan()` remains the offline source of truth for schedules and tests.

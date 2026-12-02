@@ -165,3 +165,26 @@ clock.run(until=clock.now + 4 * second)
 # or from outside a shred:
 clock.advance(second)
 ```
+
+## Lab protocol — stimulus inside a DAQ window
+
+junnu opens a 100 ms mic window; Laddu’s meow is the timed stimulus inside it. Full guide: [torque-lab.md](./torque-lab.md).
+
+```python
+from torque import Clock, ms
+from torque.lab import Protocol, StubDAQ, StubDriver
+
+proto = (
+    Protocol("meow-trial")
+    .mark("ready")
+    .window("adc", duration=100 * ms, channels=("mic",), rate=1000, advance=False)
+    .stimulus("meow", duration=20 * ms, onset=25 * ms, payload={"who": "Laddu"}, advance=False)
+    .wait(100 * ms)
+    .mark("done")
+)
+
+timeline = proto.plan()          # offline, no hardware
+clock = Clock()
+driver, daq = StubDriver(), StubDAQ(sample_rate=1000)
+timeline, fired = proto.run(clock, driver=driver, daq=daq)
+```

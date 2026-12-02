@@ -2,9 +2,10 @@
 
 import unittest
 
-from torque import Clock, Time, second
+from torque import Clock, Time, ms, second
 from torque.examples import (
     demo_wake_time,
+    run_lab_protocol,
     run_metronome,
     run_metronome_await,
     run_pattern,
@@ -47,3 +48,13 @@ class ExamplesTest(unittest.TestCase):
             ],
         )
         self.assertEqual(demo_wake_time(), _zero() + 2 * second)
+
+    def test_lab_protocol_example(self):
+        result = run_lab_protocol(Clock())
+        self.assertEqual(result["timeline"], result["fired"])
+        self.assertEqual(result["now"], _zero() + 100 * ms)
+        self.assertEqual(result["samples"], 100)
+        self.assertEqual(
+            result["timeline"][2],
+            (_zero() + 25 * ms, "stimulus_on", "meow"),
+        )

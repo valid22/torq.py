@@ -25,6 +25,7 @@ from torque.audio import AudioEngine
 ```python
 from torque import Clock, Time, Dur, second, ms, samp, minute
 from torque import spork, now, wait, until, every, at, Pat, p, shred
+from torque.lab import Protocol, Stimulus, Window, StubDriver, StubDAQ
 from torque.audio import AudioEngine, write_wav, has_output_device
 ```
 
@@ -32,6 +33,7 @@ from torque.audio import AudioEngine, write_wav, has_output_device
 
 - `Clock.now` is logical time (`Time`), starts at 0. Advancing happens via `yield dur`, `await (~dur)`, `advance`, or `run`.
 - Never use `time.sleep` / `asyncio.sleep` for musical waits inside shreds.
+- Lab: `Protocol.plan()` → deterministic offline `Timeline`; `.run(clock)` fires `StubDriver`/`StubDAQ` (or your hardware) on the same clock.
 - Audio: build a graph with `>>`, drive params from shreds, `render_while(clock, until=...)` offline or `play_while` if a device exists.
 - STK instruments (`Clarinet`, `BlowBotl`, `Plucked`) are torq.py UGens; they tick on torq.py’s sample clock.
 
@@ -96,6 +98,7 @@ clock.run()
 - docs/api.md — public API
 - docs/strongly-timed-python.md — semantics
 - docs/torque-examples.md — snippets
+- docs/torque-lab.md — stimuli / DAQ windows / protocols
 - docs/torque-audio.md — UGens / STK / live
 - docs/compare.md — peers (ChucK, Extempore, Tidal/Strudel, SuperCollider, pyo, asyncio)
 - docs/torque-ugen-roadmap.md — coverage plan
