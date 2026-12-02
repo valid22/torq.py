@@ -25,9 +25,9 @@ from torq.audio import AudioEngine
 ```python
 from torq import Clock, SimClock, Time, Dur, second, ms, samp, minute
 from torq import spork, now, wait, until, every, at, Pat, p, shred
-from torq import Protocol, Stimulus, Window, StubDriver, StubDAQ, StimulusDriver, DAQDevice
+from torq import Protocol, Session, Stimulus, Window, StubDriver, StubDAQ, StimulusDriver, DAQDevice
 from torq.cues import CueSchedule, StubBackend, MidoBackend, CompositeBackend, has_mido
-from torq.lab import Protocol, Stimulus, Window, StubDriver, StubDAQ  # also re-exported
+from torq.lab import Protocol, Session, Stimulus, Window, StubDriver, StubDAQ  # also re-exported
 from torq.audio import AudioEngine, write_wav, has_output_device
 ```
 
@@ -38,7 +38,7 @@ from torq.audio import AudioEngine, write_wav, has_output_device
 - **Audio:** graph with `>>`, drive params from shreds, `render_while(clock, until=...)` offline or `play_while` if a device exists. STK instruments/effects (Clarinet…Saxofony, NRev, Chorus) are torq.py UGens on the sample clock.
 - **Cues:** `CueSchedule` stamps MIDI/DMX at logical `now`; `events()` is deterministic offline; live sinks: `StubBackend` (DMX frames + note tracking), `MidoBackend`, `CompositeBackend`.
 - **Sim:** `SimClock(dt)` fixed `step(n)` / `on_step`|`on_update`; `frame(elapsed)` accumulator drains updates then `on_render` with `alpha`; replay-stable.
-- **Lab:** `Protocol.plan()` → deterministic offline `Timeline`; `.run(clock)` fires `StimulusDriver` / `DAQDevice` (stubs or hardware) on the same clock.
+- **Lab:** `Protocol.plan()` → deterministic offline `Timeline`; `.run(clock)` fires `StimulusDriver` / `DAQDevice` (stubs or hardware) on the same clock. `Session` runs N sequential trials with optional ISI; arm once; stub `reset` between trials; `as_dict()` for offline diffs.
 
 ## Anti-patterns
 
@@ -156,6 +156,23 @@ proto = (
 timeline, fired = proto.run(Clock(), driver=StubDriver(), daq=StubDAQ(sample_rate=1000))
 ```
 
+User: “Repeat a lab trial three times with ISI.”
+
+```python
+from torq import Clock, ms
+from torq.lab import Protocol, Session, StubDAQ, StubDriver
+
+proto = (
+    Protocol("meow-trial")
+    .window("adc", duration=100 * ms, channels=("mic",), rate=1000, advance=False)
+    .stimulus("meow", duration=20 * ms, onset=25 * ms, payload={"who": "Laddu", "line": "ttl0"}, advance=False)
+    .wait(100 * ms)
+)
+session = Session(proto, isi=50 * ms)
+session.run(Clock(), trials=3, driver=StubDriver(lines=("ttl0",)), daq=StubDAQ(sample_rate=1000))
+# session.trials[i].fired matches plan(origin=...); session.as_dict() is stable
+```
+
 User: “Async-looking code but sample-exact waits.”
 
 ```python
@@ -181,7 +198,7 @@ clock.run()
 - docs/strongly-timed-python.md — semantics
 - docs/torq-examples.md — snippets
 - docs/torq-cues.md — MIDI / DMX cue schedules
-- docs/torq-lab.md — stimuli / DAQ windows / protocols
+- docs/torq-lab.md — stimuli / DAQ windows / protocols / multi-trial Session
 - docs/torq-audio.md — UGens / STK / live
 - docs/compare.md — peers (related systems; never the headline)
 - docs/torq-ugen-roadmap.md — coverage plan

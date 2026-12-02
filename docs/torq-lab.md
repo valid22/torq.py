@@ -1,21 +1,22 @@
-# Lab timing — stimuli, DAQ windows, protocols
+# Lab timing — stimuli, DAQ windows, protocols, sessions
 
 Scientific-instrument helpers on the same logical clock as musical shreds.
-`Stimulus`, `Window`, and `Protocol` live in `torq.lab` (also re-exported from
-`torq`). Hardware backends implement `StimulusDriver` / `DAQDevice`; the
-shipping stubs record edges for dry-run. `Protocol.plan()` always builds a
-deterministic offline `Timeline` with no devices.
+`Stimulus`, `Window`, `Protocol`, and `Session` live in `torq.lab` (also
+re-exported from `torq`). Hardware backends implement `StimulusDriver` /
+`DAQDevice`; the shipping stubs record edges for dry-run. `Protocol.plan()`
+always builds a deterministic offline `Timeline` with no devices. `Session`
+repeats a template protocol across N trials on one clock.
 
 ## Imports
 
 ```python
 from torq import Clock, ms, second
 from torq.lab import (
-    Protocol, Stimulus, Window, Timeline,
+    Protocol, Session, TrialResult, Stimulus, Window, Timeline,
     StimulusDriver, DAQDevice, SampleRecord,
     StubDriver, StubDAQ,
 )
-# or: from torq import Protocol, Stimulus, Window, StubDriver, StubDAQ
+# or: from torq import Protocol, Session, StubDriver, StubDAQ
 ```
 
 ## Mental model
@@ -25,6 +26,8 @@ from torq.lab import (
 | `Stimulus` | Named onset + duration (+ optional payload) |
 | `Window` | DAQ acquisition interval (channels, optional rate) |
 | `Protocol` | Sequence builder — cursor, waits/ISIs, marks, `times`/`extend` |
+| `Session` | N sequential trials of a template protocol + optional inter-trial `isi` |
+| `TrialResult` | Per-trial timeline, fired edges, stub log/record slices |
 | `Timeline` | Sorted offline edges: open/on/mark/off/close |
 | `StimulusDriver` / `DAQDevice` | Base interfaces — subclass for real TTL/ADC |
 | `StubDriver` / `StubDAQ` | Recording stubs — lines, arm/disarm, inject, `SampleRecord` |
@@ -93,6 +96,44 @@ trial = Protocol("trial").stimulus("flash", duration=10 * ms).isi(40 * ms)
 block = trial.times(3)          # 150 ms total, three flashes
 block.extend(Protocol("tail").mark("done"))
 ```
+
+`times(n)` concatenates one offline timeline. For **separate trials** with
+per-trial records and a clean arm boundary, use `Session` instead.
+
+## Multi-trial Session
+
+junnu repeats the meow-trial three times with a 50 ms ISI. Laddu’s TTL line
+clears between trials (`driver.reset()` / `daq.reset()`); prior
+`StubDAQ.records` stay — `Session` indexes the new slice per trial.
+
+```python
+from torq.lab import Protocol, Session, StubDAQ, StubDriver
+
+proto = (
+    Protocol("meow-trial")
+    .window("adc", duration=100 * ms, channels=("mic",), rate=1000, advance=False)
+    .stimulus(
+        "meow",
+        duration=20 * ms,
+        onset=25 * ms,
+        payload={"who": "Laddu", "line": "ttl0"},
+        advance=False,
+    )
+    .wait(100 * ms)
+)
+
+clock = Clock()
+driver = StubDriver(lines=("ttl0",))
+daq = StubDAQ(sample_rate=1000)
+session = Session(proto, isi=50 * ms, name="junnu-block")
+session.run(clock, trials=3, driver=driver, daq=daq)
+# len(session.trials) == 3; each trial.fired matches that trial's plan()
+# len(daq.records) == 3; session.as_dict() is stable across identical runs
+```
+
+`arm=True` (default) arms the driver and DAQ **once** around the whole
+session and disarms in a `finally` — same idea as `Protocol.run`, without
+nested arm/disarm per trial. Pass `arm=False` to manage hardware yourself.
 
 ## Richer driver / DAQ surfaces
 

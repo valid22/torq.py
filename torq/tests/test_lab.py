@@ -7,12 +7,14 @@ from torq.lab import (
     DAQDevice,
     Protocol,
     SampleRecord,
+    Session,
     Stimulus,
     StimulusDriver,
     StubDAQ,
     StubDriver,
     Timeline,
     TimelineEvent,
+    TrialResult,
     Window,
 )
 
@@ -273,6 +275,107 @@ class DriverInterfaceTest(unittest.TestCase):
         self.assertEqual([e.kind for e in fired], ["stimulus_on", "stimulus_off"])
         self.assertNotIn(("arm",), driver.ops)
         self.assertEqual(len(timeline.events), 2)
+
+
+def _meow_trial():
+    return (
+        Protocol("meow-trial")
+        .mark("ready")
+        .window("adc", duration=100 * ms, channels=("mic",), rate=1000, advance=False)
+        .stimulus(
+            "meow",
+            duration=20 * ms,
+            onset=25 * ms,
+            payload={"who": "Laddu", "line": "ttl0"},
+            advance=False,
+        )
+        .wait(100 * ms)
+        .mark("done")
+    )
+
+
+class SessionTest(unittest.TestCase):
+    def test_three_trials_index_records_and_match_plan(self):
+        proto = _meow_trial()
+        clock = Clock()
+        driver = StubDriver(lines=("ttl0",))
+        daq = StubDAQ(sample_rate=1000)
+        session = Session(proto, isi=50 * ms, name="junnu-block")
+        session.run(clock, trials=3, driver=driver, daq=daq)
+
+        self.assertEqual(len(session.trials), 3)
+        self.assertEqual(len(daq.records), 3)  # one window × 3 trials
+        self.assertEqual(session.name, "junnu-block")
+        self.assertEqual(session.isi, 50 * ms)
+
+        for trial in session.trials:
+            self.assertIsInstance(trial, TrialResult)
+            planned = proto.plan(origin=trial.origin)
+            self.assertEqual(trial.timeline, planned)
+            self.assertEqual(
+                [(e.time, e.kind, e.name) for e in trial.fired],
+                [(e.time, e.kind, e.name) for e in planned.events],
+            )
+            self.assertEqual(len(trial.records), 1)
+            self.assertEqual(trial.records[0].name, "adc")
+            self.assertEqual(
+                trial.driver_log,
+                (
+                    ("stimulus_on", "meow", trial.origin + 25 * ms, {"who": "Laddu", "line": "ttl0"}),
+                    ("stimulus_off", "meow", trial.origin + 45 * ms, {"who": "Laddu", "line": "ttl0"}),
+                ),
+            )
+
+        # Origins advance by trial duration + isi
+        self.assertEqual(session.trials[0].origin, _zero())
+        self.assertEqual(session.trials[1].origin, _zero() + 150 * ms)
+        self.assertEqual(session.trials[2].origin, _zero() + 300 * ms)
+        self.assertEqual(clock.now, _zero() + 400 * ms)
+
+        # TTL cleared between trials via reset; still low after session
+        self.assertFalse(driver.get_line("ttl0"))
+        self.assertEqual(driver.active, ())
+        self.assertEqual(daq.open_windows, ())
+
+        # Arm once around the whole session
+        self.assertEqual(driver.ops.count(("arm",)), 1)
+        self.assertEqual(driver.ops.count(("disarm",)), 1)
+        self.assertEqual(daq.ops.count(("arm",)), 1)
+        self.assertEqual(daq.ops.count(("disarm",)), 1)
+        self.assertEqual(driver.ops.count(("reset",)), 2)
+        self.assertEqual(daq.ops.count(("reset",)), 2)
+        self.assertFalse(driver.armed)
+        self.assertFalse(daq.armed)
+
+    def test_two_sessions_match_as_dict(self):
+        def once():
+            proto = _meow_trial()
+            clock = Clock()
+            driver = StubDriver(lines=("ttl0",))
+            daq = StubDAQ(sample_rate=1000)
+            session = Session(proto, isi=25 * ms)
+            session.run(clock, trials=3, driver=driver, daq=daq)
+            return session.as_dict()
+
+        self.assertEqual(once(), once())
+
+    def test_arm_false_skips_session_arm(self):
+        proto = Protocol("x").stimulus("a", duration=ms)
+        driver = StubDriver()
+        session = Session(proto)
+        session.run(Clock(), trials=2, driver=driver, arm=False)
+        self.assertNotIn(("arm",), driver.ops)
+        self.assertNotIn(("disarm",), driver.ops)
+        self.assertEqual(driver.ops.count(("reset",)), 1)
+        self.assertEqual(len(session.trials), 2)
+
+    def test_illegal_trials(self):
+        with self.assertRaises(ValueError):
+            Session(Protocol("x")).run(Clock(), trials=0)
+        with self.assertRaises(TypeError):
+            Session("not-a-protocol")
+        with self.assertRaises(TypeError):
+            Session(Protocol("x"), isi=-ms)
 
 
 if __name__ == "__main__":

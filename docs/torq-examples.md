@@ -277,3 +277,29 @@ daq = StubDAQ(sample_rate=1000)
 timeline, fired = proto.run(clock, driver=driver, daq=daq)
 # driver raises/lowers ttl0 with the meow; daq.records[0] holds SampleRecord
 ```
+
+## Lab session — three meow trials
+
+junnu repeats the trial with a 50 ms ISI; Laddu’s TTL clears between trials.
+
+```python
+from torq import Clock, ms
+from torq.lab import Protocol, Session, StubDAQ, StubDriver
+
+proto = (
+    Protocol("meow-trial")
+    .window("adc", duration=100 * ms, channels=("mic",), rate=1000, advance=False)
+    .stimulus(
+        "meow",
+        duration=20 * ms,
+        onset=25 * ms,
+        payload={"who": "Laddu", "line": "ttl0"},
+        advance=False,
+    )
+    .wait(100 * ms)
+)
+
+session = Session(proto, isi=50 * ms, name="junnu-block")
+session.run(Clock(), trials=3, driver=StubDriver(lines=("ttl0",)), daq=StubDAQ(sample_rate=1000))
+# session.as_dict() — stable offline snapshot of all trials
+```

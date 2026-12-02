@@ -4,7 +4,9 @@
 sequences share the same ``Time`` / ``Dur`` model as musical shreds. Hardware
 is optional: subclass ``StimulusDriver`` / ``DAQDevice`` (or use the recording
 ``StubDriver`` / ``StubDAQ``). ``Protocol.plan()`` always builds a deterministic
-offline ``Timeline`` with no devices.
+offline ``Timeline`` with no devices. ``Session`` repeats a template protocol
+across N trials on one clock, indexing per-trial stubs without wiping prior
+DAQ ``records``.
 """
 
 from __future__ import annotations
@@ -821,15 +823,175 @@ class Protocol:
         )
 
 
+def _event_tuple(event):
+    return (event.time, event.kind, event.name, event.payload)
+
+
+class TrialResult:
+    """One trial from ``Session.run``: timeline, fired edges, and stub slices."""
+
+    __slots__ = ("index", "origin", "timeline", "fired", "driver_log", "records")
+
+    def __init__(self, index, origin, timeline, fired, driver_log=(), records=()):
+        if isinstance(index, bool) or not isinstance(index, int) or index < 0:
+            raise ValueError("trial index must be a non-negative integer")
+        self.index = index
+        self.origin = _as_time(origin, "set trial origin")
+        self.timeline = timeline
+        self.fired = tuple(fired)
+        self.driver_log = tuple(driver_log)
+        self.records = tuple(records)
+
+    def as_dict(self):
+        return {
+            "index": self.index,
+            "origin": self.origin,
+            "timeline": [_event_tuple(e) for e in self.timeline.events],
+            "fired": [_event_tuple(e) for e in self.fired],
+            "driver_log": list(self.driver_log),
+            "records": [
+                r.as_dict() if hasattr(r, "as_dict") else r for r in self.records
+            ],
+        }
+
+    def __eq__(self, other):
+        if not isinstance(other, TrialResult):
+            return NotImplemented
+        return self.as_dict() == other.as_dict()
+
+    def __repr__(self):
+        return (
+            f"TrialResult(index={self.index}, origin={self.origin!r}, "
+            f"events={len(self.fired)}, records={len(self.records)})"
+        )
+
+
+class Session:
+    """Run a template ``Protocol`` N times on one clock (sequential trials).
+
+    Holds the protocol and an optional inter-trial ``isi``. ``run`` advances
+    the shared clock, collecting per-trial ``(timeline, fired)`` plus the
+    ``StubDriver.log`` / ``StubDAQ.records`` entries added in that trial.
+
+    When ``arm=True`` (default), the session arms the driver and DAQ **once**
+    around all trials and disarms in a ``finally`` — matching ``Protocol.run``
+    semantics without nested arm/disarm. Between trials the session calls
+    ``driver.reset()`` / ``daq.reset()`` so TTL lines and open windows clear,
+    but prior ``records`` / ``log`` entries stay (Session indexes the new
+    slice per trial).
+    """
+
+    def __init__(self, protocol, *, isi=None, name=""):
+        if not isinstance(protocol, Protocol):
+            raise TypeError("session protocol must be a Protocol")
+        if not isinstance(name, str):
+            raise TypeError("session name must be a string")
+        self.protocol = protocol
+        if isi is None:
+            isi = Dur(0)
+        else:
+            isi = _as_dur(isi, "set session isi")
+        if isi.seconds < 0:
+            raise TypeError("session isi cannot be negative")
+        self.isi = isi
+        self.name = name if name else protocol.name
+        self._trials = []
+
+    @property
+    def trials(self):
+        return tuple(self._trials)
+
+    def as_dict(self):
+        return {
+            "name": self.name,
+            "isi": self.isi,
+            "trials": [trial.as_dict() for trial in self._trials],
+        }
+
+    def run(self, clock, *, trials=1, driver=None, daq=None, arm=True):
+        """Run the template protocol ``trials`` times on ``clock``.
+
+        Each trial's origin is ``clock.now`` at its start. After trial 0, an
+        optional ``isi`` is advanced and stubs are ``reset()`` before the next
+        trial. Returns ``self`` (read ``.trials`` / ``.as_dict()``).
+        """
+        if isinstance(trials, bool) or not isinstance(trials, int) or trials < 1:
+            raise ValueError("trial count must be a positive integer")
+        self._trials = []
+        if arm:
+            if driver is not None:
+                driver.arm()
+            if daq is not None:
+                daq.arm()
+        try:
+            for index in range(trials):
+                if index > 0:
+                    if self.isi.seconds > 0:
+                        clock.advance(self.isi)
+                    if driver is not None:
+                        driver.reset()
+                    if daq is not None:
+                        daq.reset()
+                log_start = (
+                    len(driver.log)
+                    if driver is not None and hasattr(driver, "log")
+                    else None
+                )
+                rec_start = (
+                    len(daq.records)
+                    if daq is not None and hasattr(daq, "records")
+                    else None
+                )
+                origin = clock.now
+                timeline, fired = self.protocol.run(
+                    clock,
+                    origin=origin,
+                    driver=driver,
+                    daq=daq,
+                    arm=False,
+                )
+                driver_log = ()
+                if log_start is not None:
+                    driver_log = tuple(driver.log[log_start:])
+                records = ()
+                if rec_start is not None:
+                    records = tuple(daq.records[rec_start:])
+                self._trials.append(
+                    TrialResult(
+                        index,
+                        origin,
+                        timeline,
+                        fired,
+                        driver_log=driver_log,
+                        records=records,
+                    )
+                )
+        finally:
+            if arm:
+                if driver is not None:
+                    driver.disarm()
+                if daq is not None:
+                    daq.disarm()
+        return self
+
+    def __repr__(self):
+        return (
+            f"Session(name={self.name!r}, isi={self.isi!r}, "
+            f"protocol={self.protocol!r}, trials={len(self._trials)})"
+        )
+
+
 __all__ = [
     "DAQDevice",
     "Protocol",
     "SampleRecord",
+    "Session",
     "Stimulus",
     "StimulusDriver",
     "StubDAQ",
     "StubDriver",
     "Timeline",
     "TimelineEvent",
+    "TrialResult",
     "Window",
 ]

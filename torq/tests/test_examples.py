@@ -8,6 +8,7 @@ from torq.examples import (
     demo_wake_time,
     run_cue_phrase,
     run_lab_protocol,
+    run_lab_session,
     run_metronome,
     run_metronome_await,
     run_pattern,
@@ -110,3 +111,15 @@ class ExamplesTest(unittest.TestCase):
             result["timeline"][2],
             (_zero() + 25 * ms, "stimulus_on", "meow"),
         )
+
+    def test_lab_session_example(self):
+        result = run_lab_session(Clock())
+        self.assertEqual(result["n_trials"], 3)
+        self.assertEqual(result["records"], 3)
+        self.assertFalse(result["ttl0"])
+        self.assertEqual(
+            result["origins"],
+            [_zero(), _zero() + 150 * ms, _zero() + 300 * ms],
+        )
+        self.assertEqual(result["now"], _zero() + 400 * ms)
+        self.assertEqual(len(result["as_dict"]["trials"]), 3)

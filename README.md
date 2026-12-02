@@ -93,7 +93,7 @@ write_wav("beep.wav", buf, engine.sample_rate)
 | **Audio / synth** | `torq.audio.AudioEngine` | In-process UGens + embedded STK (Clarinet…Saxofony, NRev, Chorus) on torq.py’s sample clock; offline WAV; optional PortAudio |
 | **MIDI / DMX cues** | `torq.cues.CueSchedule` | Note/CC/DMX stamps; deterministic `events()`; stub frames / `mido` / composite live sinks |
 | **Sim ticks** | `SimClock(dt)` | Fixed-timestep `step` / accumulator `frame` + update/render hooks; replay-stable |
-| **Lab protocols** | `torq.lab.Protocol` | Stimuli, DAQ windows; `StimulusDriver` / `DAQDevice` stubs for TTL + DAQ |
+| **Lab protocols** | `torq.lab.Protocol` / `Session` | Stimuli, DAQ windows, multi-trial sessions; `StimulusDriver` / `DAQDevice` stubs |
 
 ### MIDI / DMX cues
 
@@ -155,7 +155,7 @@ sim.frame(sim.dt / 2)
 
 ```python
 from torq import Clock, ms
-from torq.lab import Protocol, StubDAQ, StubDriver
+from torq.lab import Protocol, Session, StubDAQ, StubDriver
 
 proto = (
     Protocol("meow-trial")
@@ -176,6 +176,10 @@ timeline = proto.plan()  # offline, no hardware
 clock = Clock()
 driver, daq = StubDriver(lines=("ttl0",)), StubDAQ(sample_rate=1000)
 timeline, fired = proto.run(clock, driver=driver, daq=daq)
+
+# Multi-trial session: N runs on one clock, stubs reset between trials
+session = Session(proto, isi=50 * ms)
+session.run(Clock(), trials=3, driver=StubDriver(lines=("ttl0",)), daq=StubDAQ())
 ```
 
 ## Documentation
@@ -186,7 +190,7 @@ timeline, fired = proto.run(clock, driver=driver, daq=daq)
 | [docs/strongly-timed-python.md](docs/strongly-timed-python.md) | Timing model & type rules |
 | [docs/torq-examples.md](docs/torq-examples.md) | Copy-paste timing snippets |
 | [docs/torq-cues.md](docs/torq-cues.md) | MIDI / DMX cue schedules |
-| [docs/torq-lab.md](docs/torq-lab.md) | Stimuli, DAQ windows, protocols |
+| [docs/torq-lab.md](docs/torq-lab.md) | Stimuli, DAQ windows, protocols, multi-trial sessions |
 | [docs/torq-audio.md](docs/torq-audio.md) | UGens, stereo, live, STK |
 | [docs/torq-ugen-roadmap.md](docs/torq-ugen-roadmap.md) | Audio coverage roadmap |
 | [docs/compare.md](docs/compare.md) | Related systems (peers, not the headline) |
