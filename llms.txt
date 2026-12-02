@@ -25,6 +25,7 @@ from torque.audio import AudioEngine
 ```python
 from torque import Clock, Time, Dur, second, ms, samp, minute
 from torque import spork, now, wait, until, every, at, Pat, p, shred
+from torque.cues import CueSchedule, StubBackend, has_mido
 from torque.audio import AudioEngine, write_wav, has_output_device
 ```
 
@@ -32,6 +33,7 @@ from torque.audio import AudioEngine, write_wav, has_output_device
 
 - `Clock.now` is logical time (`Time`), starts at 0. Advancing happens via `yield dur`, `await (~dur)`, `advance`, or `run`.
 - Never use `time.sleep` / `asyncio.sleep` for musical waits inside shreds.
+- Cues: `CueSchedule` stamps MIDI/DMX at logical `now`; `events()` is deterministic offline; optional `StubBackend` / `mido`.
 - Audio: build a graph with `>>`, drive params from shreds, `render_while(clock, until=...)` offline or `play_while` if a device exists.
 - STK instruments (`Clarinet`, `BlowBotl`, `Plucked`) are torq.py UGens; they tick on torq.py’s sample clock.
 
@@ -96,6 +98,7 @@ clock.run()
 - docs/api.md — public API
 - docs/strongly-timed-python.md — semantics
 - docs/torque-examples.md — snippets
+- docs/torque-cues.md — MIDI / DMX cue schedules
 - docs/torque-audio.md — UGens / STK / live
-- docs/compare.md — peers (ChucK, Extempore, Tidal/Strudel, SuperCollider, pyo, asyncio)
+- docs/compare.md — peers (related systems; never the headline)
 - docs/torque-ugen-roadmap.md — coverage plan

@@ -123,3 +123,23 @@ def run_spork_from_anywhere(clock):
 def demo_wake_time():
     """``t ^ d`` is ``t + d``."""
     return Time(0) ^ (2 * second)
+
+
+def run_cue_phrase(clock):
+    """MIDI/DMX cue phrase stamped on logical time; returns ``cues.events()``."""
+    from torque.cues import CueSchedule
+
+    cues = CueSchedule(clock)
+
+    def junnu_phrase():
+        cues.note_on(0, 60, 100)
+        yield 250 * ms
+        cues.note_off(0, 60)
+        cues.cc(0, 1, 64)
+        yield 250 * ms
+        cues.dmx(1, {1: 255, 2: 128})
+        yield second
+
+    clock.spork(junnu_phrase())
+    clock.run()
+    return cues.events()

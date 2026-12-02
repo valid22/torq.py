@@ -6,7 +6,7 @@
 | PyPI | `pip install torqpy` |
 | Import | `import torque` / `from torque.audio import ...` |
 
-Importable package: `torque` (timing) and `torque.audio` (graph). Built native extensions: `torque._vm` (optional native clock), `torque._audio` (UGens / STK / PortAudio).
+Importable package: `torque` (timing), `torque.cues` (MIDI/DMX schedules), and `torque.audio` (graph). Built native extensions: `torque._vm` (optional native clock), `torque._audio` (UGens / STK / PortAudio).
 
 ## `torque` — timing
 
@@ -66,6 +66,34 @@ Shreds may be generators (`yield dur` or `yield ~dur`) or `async def` driven by 
 
 ---
 
+## `torque.cues` — MIDI / DMX
+
+```python
+from torque.cues import (
+    CueSchedule, CueEvent, CueBackend,
+    StubBackend, MidoBackend, has_mido,
+)
+```
+
+Cue stamps ride Torque’s logical clock (shreds + `yield` / `await (~d)`). Offline `events()` is deterministic. Live backends are optional.
+
+| Symbol | Meaning |
+| --- | --- |
+| `CueSchedule(clock=None, backend=None)` | Stamp API; bind a clock or use the current one |
+| `.note_on(ch, note, velocity=100)` | MIDI note on (channel 0–15) |
+| `.note_off(ch, note, velocity=0)` | MIDI note off |
+| `.cc(ch, controller, value)` | Control change |
+| `.dmx(universe, channels)` | DMX channel set (`dict` or `(ch, val)` pairs; ch 1–512, val 0–255) |
+| `.events()` | Offline list sorted by time, then insertion |
+| `.clear()` | Drop recorded events |
+| `StubBackend` | Records live dispatches for dry-run / tests |
+| `MidoBackend` | Optional live MIDI via `mido` (`has_mido()`) |
+| `CueEvent` | One stamped cue (`kind`, MIDI/DMX fields, `index`) |
+
+See [torque-cues.md](./torque-cues.md).
+
+---
+
 ## `torque.audio` — graph
 
 ```python
@@ -112,6 +140,7 @@ Sources (oscs, Noise, STK instruments) do not accept audio inputs.
 
 - [strongly-timed-python.md](./strongly-timed-python.md) — semantics
 - [torque-examples.md](./torque-examples.md) — timing snippets
+- [torque-cues.md](./torque-cues.md) — MIDI / DMX cue schedules
 - [torque-audio.md](./torque-audio.md) — audio / STK / live
 - [torque-ugen-roadmap.md](./torque-ugen-roadmap.md) — coverage plan
 - [compare.md](./compare.md) — peers

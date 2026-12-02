@@ -166,3 +166,27 @@ clock.run(until=clock.now + 4 * second)
 # or from outside a shred:
 clock.advance(second)
 ```
+
+## MIDI / DMX cues
+
+junnu stamps notes and a DMX bump on the same logical clock. Offline `events()` is deterministic. Full surface: [torque-cues.md](./torque-cues.md).
+
+```python
+from torque.cues import CueSchedule
+
+clock = Clock()
+cues = CueSchedule(clock)
+
+def junnu_phrase():
+    cues.note_on(0, 60, 100)
+    yield 250 * ms
+    cues.note_off(0, 60)
+    cues.cc(0, 1, 64)
+    yield 250 * ms
+    cues.dmx(1, {1: 255, 2: 128})
+    yield second
+
+clock.spork(junnu_phrase())
+clock.run()
+events = cues.events()
+```

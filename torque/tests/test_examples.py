@@ -2,9 +2,10 @@
 
 import unittest
 
-from torque import Clock, Time, second
+from torque import Clock, Time, ms, second
 from torque.examples import (
     demo_wake_time,
+    run_cue_phrase,
     run_metronome,
     run_metronome_await,
     run_pattern,
@@ -47,3 +48,15 @@ class ExamplesTest(unittest.TestCase):
             ],
         )
         self.assertEqual(demo_wake_time(), _zero() + 2 * second)
+
+    def test_cue_phrase_example(self):
+        events = run_cue_phrase(Clock())
+        self.assertEqual(
+            [(e.kind, e.time) for e in events],
+            [
+                ("note_on", _zero()),
+                ("note_off", _zero() + 250 * ms),
+                ("cc", _zero() + 250 * ms),
+                ("dmx", _zero() + 500 * ms),
+            ],
+        )

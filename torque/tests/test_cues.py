@@ -1,0 +1,227 @@
+"""MIDI/DMX cue schedule: deterministic offline list and live stub."""
+
+import unittest
+from unittest import mock
+
+from torque import Clock, Time, ms, second
+from torque.cues import (
+    CueBackend,
+    CueEvent,
+    CueSchedule,
+    MidoBackend,
+    StubBackend,
+    has_mido,
+)
+
+
+def _zero():
+    return Time(0)
+
+
+class CueScheduleTest(unittest.TestCase):
+    def test_offline_phrase_is_deterministic(self):
+        clock = Clock()
+        cues = CueSchedule(clock)
+
+        def junnu_phrase():
+            cues.note_on(0, 60, 100)
+            yield 250 * ms
+            cues.note_off(0, 60)
+            cues.cc(0, 1, 64)
+            yield 250 * ms
+            cues.dmx(1, {1: 255, 2: 128})
+            yield second
+
+        clock.spork(junnu_phrase())
+        clock.run()
+
+        events = cues.events()
+        self.assertEqual(
+            [e.as_tuple() for e in events],
+            [
+                (_zero().seconds, "note_on", 0, 60, 100, None, None, None, None, 0),
+                ((_zero() + 250 * ms).seconds, "note_off", 0, 60, 0, None, None, None, None, 1),
+                ((_zero() + 250 * ms).seconds, "cc", 0, None, None, 1, 64, None, None, 2),
+                (
+                    (_zero() + 500 * ms).seconds,
+                    "dmx",
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    1,
+                    ((1, 255), (2, 128)),
+                    3,
+                ),
+            ],
+        )
+        self.assertEqual(clock.now, _zero() + 1500 * ms)
+
+    def test_two_shreds_stamp_in_creation_order_at_same_wake(self):
+        clock = Clock()
+        cues = CueSchedule(clock)
+
+        def junnu():
+            cues.note_on(0, 60)
+            yield second
+            cues.note_off(0, 60)
+
+        def laddu():
+            cues.note_on(0, 64)
+            yield second
+            cues.note_off(0, 64)
+
+        clock.spork(junnu())
+        clock.spork(laddu())
+        clock.run()
+
+        kinds_notes = [(e.kind, e.note, e.time) for e in cues.events()]
+        self.assertEqual(
+            kinds_notes,
+            [
+                ("note_on", 60, _zero()),
+                ("note_on", 64, _zero()),
+                ("note_off", 60, _zero() + second),
+                ("note_off", 64, _zero() + second),
+            ],
+        )
+
+    def test_stub_backend_receives_live_dispatch(self):
+        clock = Clock()
+        stub = StubBackend()
+        cues = CueSchedule(clock, backend=stub)
+
+        def play():
+            cues.note_on(1, 72, 90)
+            yield 100 * ms
+            cues.cc(1, 7, 100)
+            cues.dmx(0, [(3, 10), (1, 20)])
+            yield 100 * ms
+            cues.note_off(1, 72)
+
+        clock.spork(play())
+        clock.run()
+
+        self.assertEqual(
+            stub.sent,
+            [
+                ("note_on", 1, 72, 90),
+                ("cc", 1, 7, 100),
+                ("dmx", 0, ((1, 20), (3, 10))),
+                ("note_off", 1, 72, 0),
+            ],
+        )
+        self.assertEqual(len(cues), 4)
+
+    def test_uses_current_clock_when_unbound(self):
+        clock = Clock()
+        cues = CueSchedule()
+
+        def tap():
+            cues.note_on(0, 48)
+            yield 50 * ms
+            cues.note_off(0, 48)
+
+        with clock:
+            clock.spork(tap())
+            clock.run()
+
+        self.assertEqual(cues.events()[0].time, _zero())
+        self.assertEqual(cues.events()[1].time, _zero() + 50 * ms)
+
+    def test_dmx_rejects_bad_channel_and_duplicate(self):
+        clock = Clock()
+        cues = CueSchedule(clock)
+        with self.assertRaises(ValueError):
+            cues.dmx(0, {0: 1})
+        with self.assertRaises(ValueError):
+            cues.dmx(0, {1: 256})
+        with self.assertRaises(ValueError):
+            cues.dmx(0, [(1, 1), (1, 2)])
+
+    def test_midi_range_checks(self):
+        clock = Clock()
+        cues = CueSchedule(clock)
+        with self.assertRaises(ValueError):
+            cues.note_on(16, 60)
+        with self.assertRaises(ValueError):
+            cues.note_on(0, 128)
+        with self.assertRaises(ValueError):
+            cues.cc(0, 1, 200)
+        with self.assertRaises(TypeError):
+            cues.note_off("ch", 60)
+
+    def test_clear_resets_list_and_index(self):
+        clock = Clock()
+        cues = CueSchedule(clock)
+        cues.note_on(0, 60)
+        cues.clear()
+        self.assertEqual(cues.events(), [])
+        again = cues.note_on(0, 61)
+        self.assertEqual(again.index, 0)
+
+    def test_noop_backend_default(self):
+        clock = Clock()
+        cues = CueSchedule(clock)
+        self.assertIsInstance(cues.backend, CueBackend)
+        cues.note_on(0, 60)
+        self.assertEqual(len(cues.events()), 1)
+
+    def test_async_shred_stamps_cues(self):
+        clock = Clock()
+        cues = CueSchedule(clock)
+
+        async def laddu_blink():
+            cues.dmx(2, {5: 255})
+            await (~(200 * ms))
+            cues.dmx(2, {5: 0})
+
+        with clock:
+            from torque import spork
+
+            spork(laddu_blink)
+        clock.run()
+        self.assertEqual(
+            [(e.kind, e.channels, e.time) for e in cues.events()],
+            [
+                ("dmx", ((5, 255),), _zero()),
+                ("dmx", ((5, 0),), _zero() + 200 * ms),
+            ],
+        )
+
+    def test_has_mido_and_mido_backend_import_guard(self):
+        self.assertIsInstance(has_mido(), bool)
+        if has_mido():
+            return
+        with self.assertRaises(ImportError):
+            MidoBackend()
+
+    def test_mido_backend_sends_when_available(self):
+        if not has_mido():
+            self.skipTest("mido not installed")
+        import mido
+
+        port = mock.Mock()
+        backend = MidoBackend(port=port)
+        backend.note_on(0, 60, 100)
+        backend.note_off(0, 60, 0)
+        backend.cc(0, 11, 40)
+        backend.dmx(0, ((1, 10),))
+        self.assertEqual(len(port.send.call_args_list), 3)
+        msgs = [call.args[0] for call in port.send.call_args_list]
+        self.assertEqual(msgs[0].type, "note_on")
+        self.assertEqual(msgs[1].type, "note_off")
+        self.assertEqual(msgs[2].type, "control_change")
+        self.assertIsInstance(msgs[0], mido.Message)
+
+    def test_cue_event_equality(self):
+        a = CueEvent(_zero(), "note_on", channel=0, note=60, velocity=1, index=0)
+        b = CueEvent(_zero(), "note_on", channel=0, note=60, velocity=1, index=0)
+        c = CueEvent(_zero(), "note_off", channel=0, note=60, velocity=0, index=1)
+        self.assertEqual(a, b)
+        self.assertNotEqual(a, c)
+
+
+if __name__ == "__main__":
+    unittest.main()
