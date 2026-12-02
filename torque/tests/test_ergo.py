@@ -6,6 +6,7 @@ from torque import (
     Clock,
     Dur,
     Pat,
+    ShredCall,
     Time,
     Wait,
     at,
@@ -15,6 +16,7 @@ from torque import (
     now,
     p,
     second,
+    shred,
     spork,
     until,
     wait,
@@ -117,6 +119,54 @@ class OperatorsTest(unittest.TestCase):
         g = gen()
         with self.assertRaises(TypeError):
             +g
+
+    def test_unary_plus_shred_call_with_args(self):
+        clock = Clock()
+        log = []
+
+        @shred
+        def metro(period, name):
+            log.append((name, now()))
+            yield ~(period * second)
+            log.append((name, now()))
+
+        with clock:
+            +metro(1, "a")
+        clock.run()
+        self.assertEqual(log, [("a", _zero()), ("a", _zero() + second)])
+        self.assertEqual(clock.now, _zero() + second)
+
+    def test_spork_shred_call_with_args(self):
+        clock = Clock()
+        log = []
+
+        @shred
+        def metro(period, name):
+            log.append((name, now()))
+            yield ~(period * second)
+            log.append((name, now()))
+
+        with clock:
+            call = metro(1, "a")
+            self.assertIsInstance(call, ShredCall)
+            spork(call)
+        clock.run()
+        self.assertEqual(log, [("a", _zero()), ("a", _zero() + second)])
+
+    def test_unary_plus_shred_without_call_still_works(self):
+        clock = Clock()
+        hits = []
+
+        @shred
+        def tick():
+            hits.append(now())
+            yield ~second
+            hits.append(now())
+
+        with clock:
+            +tick
+        clock.run()
+        self.assertEqual(hits, [_zero(), _zero() + second])
 
 
 class HelpersTest(unittest.TestCase):

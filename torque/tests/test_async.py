@@ -4,7 +4,7 @@ import asyncio
 import time
 import unittest
 
-from torque import Clock, Time, now, second, shred, spork
+from torque import Clock, ShredCall, Time, now, second, shred, spork
 from torque.native_clock import NativeClock
 
 
@@ -66,10 +66,26 @@ class AsyncShredTest(unittest.TestCase):
         clock.run()
         self.assertEqual(hits, [_zero(), _zero() + second])
 
-        # Calling the wrapper still invokes the function (returns a coroutine).
-        coro = tick()
-        self.assertTrue(asyncio.iscoroutine(coro))
-        coro.close()
+        # Calling the wrapper returns a ShredCall holding the coroutine.
+        call = tick()
+        self.assertIsInstance(call, ShredCall)
+        self.assertTrue(asyncio.iscoroutine(call.__torque_fn__))
+        call.__torque_fn__.close()
+
+    def test_unary_plus_shred_call_with_args(self):
+        clock = Clock()
+        log = []
+
+        @shred
+        async def metro(period, name):
+            log.append((name, now()))
+            await (~(period * second))
+            log.append((name, now()))
+
+        with clock:
+            +metro(1, "a")
+        clock.run()
+        self.assertEqual(log, [("a", _zero()), ("a", _zero() + second)])
 
     def test_generator_yield_tilde_still_works(self):
         clock = Clock()

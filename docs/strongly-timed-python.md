@@ -144,7 +144,7 @@ clock.run()
 | `await (~d)` | wait duration `d` (async shreds) | Same `Wait`; torq.py’s runner schedules the wake. Not asyncio. |
 | `t ^ d` | `t + d` → `Time` | Shortcut for a wake time. |
 | `p["x-x-"]` / `Pat("x-x-", step=...)` | step pattern | `x` (or any non-rest) is a hit; `-` / `.` / `_` rest. Iterate `(hit, step)` or `yield from pat.play()`. |
-| `+name` after `@shred` | spork on the current clock | You cannot add `__pos__` to every function. `@shred` is **optional sugar only for unary `+`**. It is not required for async or for `spork(name)`. |
+| `+name` / `+name(...)` after `@shred` | spork on the current clock | You cannot add `__pos__` to every function. `@shred` is **optional sugar only for unary `+`**. It is not required for async or for `spork(name)`. |
 
 ### Helpers
 
@@ -152,7 +152,7 @@ clock.run()
 - `until(t)` — wait until logical time `t` (`yield from until(t)`). Past times yield a zero duration.
 - `@every(dur)` — wraps the body in `while True`, then waits `dur` (works for plain, generator, and async functions).
 - `@at(time)` — wait until `time`, run once.
-- `@shred` — optional; enables `+fn` to spork. Calling `fn(...)` still runs the function. `spork(fn)` works with or without it.
+- `@shred` — optional; enables `+fn` / `+fn(...)` to spork. Calling `fn(...)` returns a sporkable (`ShredCall`); `spork(fn(...))` works too. `spork(fn)` works with or without `@shred`.
 
 ```python
 def one_shot():
@@ -168,8 +168,14 @@ async def one_shot_async():
 def metro():
     hits.append(now())
 
+@shred
+def voice(name):
+    hits.append((name, now()))
+    yield ~second
+
 with clock:
     +metro                 # same as spork(metro); @shred only for this +
+    +voice("a")            # same as spork(voice("a"))
 
 for hit, step in Pat("x-x-", step=200 * ms):
     if hit:
