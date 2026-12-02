@@ -87,6 +87,7 @@ clock.run()
 - **Logical clock** — `Time` / `Dur` as exact rationals; `samp` ties to an integer sample rate
 - **Shreds** — generator or `async def` + `await (~d)` on torq.py’s runner (not `asyncio`)
 - **Ergonomics** — `with clock:`, `spork` / `now`, `~d`, `t ^ d`, `Pat` / `p["x-x-"]`, `@every`
+- **MIDI / DMX cues** — note on/off, CC, DMX channel sets stamped on the logical clock; deterministic offline `events()`; optional stub / `mido` live backend
 - **Audio graph** — oscillators, Noise, ADSR, LPF/HPF, Delay, Pan, stereo render/WAV
 - **Embedded STK** — Clarinet, BlowBotl, Plucked tick on torq.py’s sample clock
 - **Optional live I/O** — PortAudio when a device exists; offline always works
@@ -97,10 +98,11 @@ clock.run()
 | --- | --- |
 | Types & clock | `from torque import Clock, Time, Dur, second, ms, samp` |
 | Context helpers | `spork`, `now`, `wait`, `every`, `Pat`, `p` |
+| MIDI / DMX cues | `from torque.cues import CueSchedule, StubBackend, has_mido` |
 | Audio | `from torque.audio import AudioEngine, write_wav, has_output_device` |
 | Connect UGens | `src >> dst` or `src.to(dst)` |
-| Offline | `engine.render_while(clock, until=...)` |
-| Live | `has_output_device()` then `engine.play_while(...)` |
+| Offline | `engine.render_while(clock, until=...)` / `cues.events()` |
+| Live | `has_output_device()` then `engine.play_while(...)`; cues via stub or `mido` |
 
 Full surface: [docs/api.md](docs/api.md).
 
@@ -110,6 +112,7 @@ Full surface: [docs/api.md](docs/api.md).
 | --- | --- |
 | [docs/strongly-timed-python.md](docs/strongly-timed-python.md) | Timing model & type rules |
 | [docs/torque-examples.md](docs/torque-examples.md) | Copy-paste timing snippets |
+| [docs/torque-cues.md](docs/torque-cues.md) | MIDI / DMX cue schedules |
 | [docs/torque-audio.md](docs/torque-audio.md) | UGens, stereo, live, STK |
 | [docs/torque-ugen-roadmap.md](docs/torque-ugen-roadmap.md) | Coverage roadmap |
 | [docs/compare.md](docs/compare.md) | Related systems |

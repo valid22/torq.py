@@ -38,7 +38,9 @@ dependencies = []
 
 [project.optional-dependencies]
 # numpy helps some demo / analysis workflows; core package stays pure-stdlib.
+# mido enables CueSchedule live MIDI via MidoBackend (offline cues need nothing).
 dev = ["numpy", "build", "pytest"]
+midi = ["mido"]
 
 [project.urls]
 Homepage = "https://github.com/valid22/torq.py"

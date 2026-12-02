@@ -6,7 +6,7 @@
 
 | System | Home language | Time model | Audio | Overlap with torq.py |
 | --- | --- | --- | --- | --- |
-| **torq.py** | Python | Logical `now`; shreds yield `Dur` | Embedded native graph + STK; optional PortAudio | — |
+| **torq.py** | Python | Logical `now`; shreds yield `Dur` | Embedded native graph + STK; optional PortAudio; MIDI/DMX cue schedules on the same clock | — |
 | **ChucK** | ChucK | Strong timing; `now` advances by duration | Built-in UGens / VM | Closest conceptual peer for timing + ugens |
 | **Extempore** | xtlang / Scheme | Temporal recursion, precise scheduling | Native audio | Live coding with hard timing in a dedicated runtime |
 | **Tidal / Strudel** | Haskell / JS | Pattern cycles, mini-notation | Usually SuperCollider / WebAudio | Pattern-first sequencing |
@@ -17,7 +17,7 @@
 ## When torq.py is a better fit
 
 - You want **musical time in ordinary Python** (generators or `async` spelling) without a new language runtime.
-- Deterministic offline render must **share one clock** with concurrent shreds (param changes at exact wake times).
+- Deterministic offline render or MIDI/DMX cue lists must **share one clock** with concurrent shreds (param/cue changes at exact wake times).
 - You prefer an **in-process** graph (first-party + embedded STK) over talking to scsynth/pyo as a server.
 - Teaching or prototyping **strong timing** where rational `Time`/`Dur` and shred order matter more than a full DAW.
 
