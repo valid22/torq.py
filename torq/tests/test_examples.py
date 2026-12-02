@@ -58,10 +58,13 @@ class ExamplesTest(unittest.TestCase):
         self.assertEqual(
             [(e.kind, e.time) for e in events],
             [
+                ("program_change", _zero()),
+                ("pitch_bend", _zero()),
                 ("note_on", _zero()),
-                ("note_off", _zero() + 250 * ms),
-                ("cc", _zero() + 250 * ms),
-                ("dmx", _zero() + 500 * ms),
+                ("pitch_bend", _zero() + 250 * ms),
+                ("note_off", _zero() + 500 * ms),
+                ("cc", _zero() + 500 * ms),
+                ("dmx", _zero() + 750 * ms),
             ],
         )
 

@@ -119,10 +119,12 @@ Cue stamps ride Torque’s logical clock (shreds + `yield` / `await (~d)`). Offl
 | `.note_on(ch, note, velocity=100)` | MIDI note on (channel 0–15) |
 | `.note_off(ch, note, velocity=0)` | MIDI note off |
 | `.cc(ch, controller, value)` | Control change |
+| `.program_change(ch, program)` | Program change (program 0–127) |
+| `.pitch_bend(ch, value)` | Pitch bend (0–16383; center 8192) |
 | `.dmx(universe, channels)` | DMX channel set (`dict` or `(ch, val)` pairs; ch 1–512, val 0–255) |
 | `.events()` | Offline list sorted by time, then insertion |
 | `.clear()` | Drop recorded events |
-| `StubBackend` | Dry-run sink: `sent` log, `active_notes()`, DMX `frame` / `level` / `blackout` |
+| `StubBackend` | Dry-run sink: `sent` log, `active_notes()`, `last_program` / `last_bend`, DMX `frame` / `level` / `blackout` |
 | `MidoBackend` | Optional live MIDI via `mido` (`list_outputs`, `virtual=`, `record=`, `panic`, context manager) |
 | `CompositeBackend(*backends)` | Fan-out to several sinks (e.g. mido + DMX stub) |
 | `CueEvent` | One stamped cue (`kind`, MIDI/DMX fields, `index`) |

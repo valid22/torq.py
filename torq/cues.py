@@ -151,6 +151,10 @@ class CueEvent:
                     f"value={self.value}",
                 ]
             )
+        elif self.kind == "program_change":
+            parts.extend([f"channel={self.channel}", f"program={self.value}"])
+        elif self.kind == "pitch_bend":
+            parts.extend([f"channel={self.channel}", f"value={self.value}"])
         elif self.kind == "dmx":
             parts.extend([f"universe={self.universe}", f"channels={self.channels}"])
         parts.append(f"index={self.index}")
@@ -169,6 +173,12 @@ class CueBackend:
     def cc(self, channel: int, controller: int, value: int) -> None:
         return None
 
+    def program_change(self, channel: int, program: int) -> None:
+        return None
+
+    def pitch_bend(self, channel: int, value: int) -> None:
+        return None
+
     def dmx(self, universe: int, channels: Sequence[tuple[int, int]]) -> None:
         return None
 
@@ -179,13 +189,16 @@ class StubBackend(CueBackend):
     Like a fixture box: every dispatch is appended to ``sent``, active notes
     are tracked, and DMX updates merge into per-universe 512-slot frames
     (channel 1 → index 0) the way a real DMX buffer holds levels between
-    partial updates.
+    partial updates. Last program / pitch-bend per channel are remembered
+    for inspection (bend uses MIDI 0–16383; center is 8192).
     """
 
     def __init__(self):
         self.sent: list[tuple] = []
         self._notes_on: set[tuple[int, int]] = set()
         self._universes: dict[int, bytearray] = {}
+        self._programs: dict[int, int] = {}
+        self._bends: dict[int, int] = {}
 
     def note_on(self, channel: int, note: int, velocity: int) -> None:
         self.sent.append(("note_on", channel, note, velocity))
@@ -206,6 +219,14 @@ class StubBackend(CueBackend):
             # All Notes Off for this channel.
             self._notes_on = {k for k in self._notes_on if k[0] != channel}
 
+    def program_change(self, channel: int, program: int) -> None:
+        self.sent.append(("program_change", channel, program))
+        self._programs[channel] = program
+
+    def pitch_bend(self, channel: int, value: int) -> None:
+        self.sent.append(("pitch_bend", channel, value))
+        self._bends[channel] = value
+
     def dmx(self, universe: int, channels: Sequence[tuple[int, int]]) -> None:
         pairs = tuple(channels)
         self.sent.append(("dmx", universe, pairs))
@@ -216,6 +237,14 @@ class StubBackend(CueBackend):
     def active_notes(self) -> frozenset[tuple[int, int]]:
         """``(channel, note)`` pairs still held after note_on (vel > 0)."""
         return frozenset(self._notes_on)
+
+    def last_program(self, channel: int) -> Optional[int]:
+        """Most recent program for ``channel``, or ``None`` if never set."""
+        return self._programs.get(channel)
+
+    def last_bend(self, channel: int) -> Optional[int]:
+        """Most recent pitch bend (0–16383) for ``channel``, or ``None``."""
+        return self._bends.get(channel)
 
     def frame(self, universe: int) -> bytes:
         """Current 512-byte DMX frame for ``universe`` (zeros if untouched)."""
@@ -253,6 +282,8 @@ class StubBackend(CueBackend):
         self.sent.clear()
         self._notes_on.clear()
         self._universes.clear()
+        self._programs.clear()
+        self._bends.clear()
 
 
 class CompositeBackend(CueBackend):
@@ -283,6 +314,14 @@ class CompositeBackend(CueBackend):
     def cc(self, channel: int, controller: int, value: int) -> None:
         for backend in self.backends:
             backend.cc(channel, controller, value)
+
+    def program_change(self, channel: int, program: int) -> None:
+        for backend in self.backends:
+            backend.program_change(channel, program)
+
+    def pitch_bend(self, channel: int, value: int) -> None:
+        for backend in self.backends:
+            backend.pitch_bend(channel, value)
 
     def dmx(self, universe: int, channels: Sequence[tuple[int, int]]) -> None:
         for backend in self.backends:
@@ -396,6 +435,22 @@ class MidoBackend(CueBackend):
         )
         if controller == 123:
             self._notes_on = {k for k in self._notes_on if k[0] != channel}
+
+    def program_change(self, channel: int, program: int) -> None:
+        self._send(
+            self._mido.Message(
+                "program_change", channel=channel, program=program
+            )
+        )
+
+    def pitch_bend(self, channel: int, value: int) -> None:
+        # CueSchedule uses MIDI absolute bend 0–16383 (center 8192);
+        # mido's pitchwheel is signed −8192…8191 with center 0.
+        self._send(
+            self._mido.Message(
+                "pitchwheel", channel=channel, pitch=value - 8192
+            )
+        )
 
     def dmx(self, universe: int, channels: Sequence[tuple[int, int]]) -> None:
         # MIDI ports do not carry DMX; leave a no-op so mixed schedules work.
@@ -514,6 +569,35 @@ class CueSchedule:
         )
         self._record(event)
         self._backend.cc(ch, ctrl, val)
+        return event
+
+    def program_change(self, channel: int, program: int) -> CueEvent:
+        ch = _as_int(channel, "midi channel", lo=0, hi=15)
+        prog = _as_int(program, "midi program", lo=0, hi=127)
+        event = CueEvent(
+            self._now(),
+            "program_change",
+            channel=ch,
+            value=prog,
+            index=self._seq,
+        )
+        self._record(event)
+        self._backend.program_change(ch, prog)
+        return event
+
+    def pitch_bend(self, channel: int, value: int) -> CueEvent:
+        """Pitch bend; ``value`` is MIDI absolute 0–16383 (center ``8192``)."""
+        ch = _as_int(channel, "midi channel", lo=0, hi=15)
+        bend = _as_int(value, "midi pitch bend", lo=0, hi=16383)
+        event = CueEvent(
+            self._now(),
+            "pitch_bend",
+            channel=ch,
+            value=bend,
+            index=self._seq,
+        )
+        self._record(event)
+        self._backend.pitch_bend(ch, bend)
         return event
 
     def dmx(self, universe: int, channel_values: ChannelMap) -> CueEvent:

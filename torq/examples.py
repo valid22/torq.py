@@ -132,7 +132,11 @@ def run_cue_phrase(clock):
     cues = CueSchedule(clock)
 
     def junnu_phrase():
+        cues.program_change(0, 12)
+        cues.pitch_bend(0, 8192)  # center
         cues.note_on(0, 60, 100)
+        yield 250 * ms
+        cues.pitch_bend(0, 9000)
         yield 250 * ms
         cues.note_off(0, 60)
         cues.cc(0, 1, 64)
