@@ -11,7 +11,7 @@ import inspect
 import queue
 import threading
 
-from torq.context import clock_scope, push_clock, reset_clock
+from torq.context import clock_scope, current_clock, push_clock, reset_clock
 from torq.types import Dur, Time, minute as _minute, ms as _ms, second as _second
 
 
@@ -311,7 +311,10 @@ class SimClock(Clock):
 
     ``frame(elapsed)`` is the classic accumulator loop on logical time:
     bank ``elapsed``, drain as many fixed updates as fit, then fire
-    ``on_render`` once with interpolation ``alpha``. No wall clock.
+    ``on_render`` once with interpolation ``alpha``. ``reset()`` returns
+    to the origin for replay (hooks stay; pending shreds clear).
+    ``lerp(a, b)`` blends with ``alpha`` when ``t`` is omitted. No wall
+    clock.
 
     Hooks see the current clock via contextvars, so ``now()`` / ``spork``
     work inside them.
@@ -388,6 +391,36 @@ class SimClock(Clock):
             raise TypeError("render hook must be callable")
         self._render_hooks.append(fn)
         return fn
+
+    def reset(self):
+        """Return this sim to the origin for a replay loop.
+
+        Sets ``now`` to ``Time(0)``, ``tick`` to 0, and clears the frame
+        accumulator (so ``alpha`` is 0). Pending shreds are dropped the same
+        way a fresh clock starts empty. Registered ``on_step`` /
+        ``on_update`` / ``on_render`` hooks stay registered.
+        """
+        if getattr(self._tls, "shred", None) is not None:
+            raise TypeError("cannot reset the sim clock from a shred")
+        if self._stepping or self._driving:
+            raise RuntimeError("cannot reset the sim clock while stepping or driving")
+        self._now = Time(0)
+        self._tick = 0
+        self._acc = Dur(0)
+        self._queue.clear()
+        self._next_index = 0
+        self._append_seq = 0
+        self._out = queue.SimpleQueue()
+
+    def lerp(self, a, b, t=None):
+        """Linearly interpolate: ``a + (b - a) * t``.
+
+        When ``t`` is omitted, use this clock's current ``alpha`` (typical
+        inside ``on_render``).
+        """
+        if t is None:
+            t = self.alpha
+        return a + (b - a) * t
 
     def step(self, n=1):
         """Advance ``n`` fixed timesteps, running shreds then step hooks each tick."""
@@ -480,3 +513,18 @@ class SimClock(Clock):
             f"SimClock(now={self._now}, tick={self._tick}, "
             f"dt={self._dt}, acc={self._acc}, sample_rate={self.sample_rate})"
         )
+
+
+def lerp(a, b, t=None):
+    """Linearly interpolate between ``a`` and ``b``.
+
+    ``result = a + (b - a) * t``. When ``t`` is omitted, use the current
+    ``SimClock``'s ``alpha`` — works inside ``on_render`` under ``with sim:``
+    or while the sim clock is pushed by ``frame`` / ``step``.
+    """
+    if t is None:
+        clock = current_clock()
+        if not isinstance(clock, SimClock):
+            raise TypeError("lerp without t requires a current SimClock")
+        t = clock.alpha
+    return a + (b - a) * t

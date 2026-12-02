@@ -23,7 +23,7 @@ from torq.audio import AudioEngine
 ## Core imports
 
 ```python
-from torq import Clock, SimClock, Time, Dur, second, ms, samp, minute
+from torq import Clock, SimClock, Time, Dur, second, ms, samp, minute, lerp
 from torq import spork, now, wait, until, every, at, Pat, p, shred
 from torq import Protocol, Session, Stimulus, Window, StubDriver, StubDAQ, StimulusDriver, DAQDevice
 from torq.cues import CueSchedule, StubBackend, MidoBackend, CompositeBackend, has_mido
@@ -37,8 +37,9 @@ from torq.audio import AudioEngine, write_wav, has_output_device
 - Never use `time.sleep` / `asyncio.sleep` for timed waits inside shreds.
 - **Audio:** graph with `>>`, drive params from shreds, `render_while(clock, until=...)` offline or `play_while` if a device exists. STK instruments/effects (Clarinet…Saxofony, NRev, Chorus) are torq.py UGens on the sample clock.
 - **Cues:** `CueSchedule` stamps MIDI/DMX at logical `now` (note/cc/program_change/pitch_bend/dmx); `events()` is deterministic offline; live sinks: `StubBackend` (DMX frames + note/program/bend tracking), `MidoBackend`, `CompositeBackend`.
-- **Sim:** `SimClock(dt)` fixed `step(n)` / `on_step`|`on_update`; `frame(elapsed)` accumulator drains updates then `on_render` with `alpha`; replay-stable.
+- **Sim:** `SimClock(dt)` fixed `step(n)` / `on_step`|`on_update`; `frame(elapsed)` accumulator drains updates then `on_render` with `alpha`; `reset()` for replay (hooks stay, shreds clear); `lerp(a, b)` uses `alpha` when `t` omitted; see `docs/torq-sim.md`.
 - **Lab:** `Protocol.plan()` → deterministic offline `Timeline`; `.run(clock)` fires `StimulusDriver` / `DAQDevice` (stubs or hardware) on the same clock. `Session` runs N sequential trials with optional ISI; arm once; stub `reset` between trials; `as_dict()` for offline diffs.
+
 
 ## Anti-patterns
 
@@ -129,7 +130,7 @@ sim.step(3)
 User: “Game-style accumulator frame with update and render.”
 
 ```python
-from torq import SimClock, second
+from torq import SimClock, lerp, second
 
 sim = SimClock(second / 60)
 
@@ -140,9 +141,11 @@ def junnu_physics():
 @sim.on_render
 def laddu_draw():
     blend = sim.alpha  # Fraction in [0, 1)
+    x = lerp(0, 10)    # uses alpha when t omitted
 
 sim.frame(sim.dt / 2)
 sim.frame(sim.dt + sim.dt / 2)
+sim.reset()            # replay from origin; hooks stay
 ```
 
 User: “Lab stimulus inside a DAQ window.”
@@ -201,6 +204,7 @@ clock.run()
 - docs/api.md — public API
 - docs/strongly-timed-python.md — semantics
 - docs/torq-examples.md — snippets
+- docs/torq-sim.md — SimClock step / frame / reset / lerp
 - docs/torq-cues.md — MIDI / DMX cue schedules
 - docs/torq-lab.md — stimuli / DAQ windows / protocols / multi-trial Session
 - docs/torq-audio.md — UGens / STK / live

@@ -3,7 +3,7 @@
 import unittest
 from fractions import Fraction
 
-from torq import Dur, SimClock, Time, ms, now, second, spork
+from torq import Dur, SimClock, Time, lerp, ms, now, second, spork
 from torq.examples import run_two_shreds
 
 
@@ -361,3 +361,110 @@ class SimClockTest(unittest.TestCase):
 
         with self.assertRaisesRegex(RuntimeError, "re-entered"):
             sim.frame(0 * second)
+
+    def test_reset_restores_origin_after_frame_progress(self):
+        sim = SimClock(second)
+        sim.frame(sim.dt + sim.dt / 2)
+        self.assertEqual(sim.tick, 1)
+        self.assertEqual(sim.now, _zero() + second)
+        self.assertEqual(sim.accumulator, 500 * ms)
+        self.assertEqual(sim.alpha, Fraction(1, 2))
+
+        sim.reset()
+        self.assertEqual(sim.now, Time(0))
+        self.assertEqual(sim.tick, 0)
+        self.assertEqual(sim.accumulator, Dur(0))
+        self.assertEqual(sim.alpha, Fraction(0))
+
+    def test_reset_keeps_hooks_and_replays_identical_frames(self):
+        sim = SimClock(100 * ms)
+        log = []
+
+        @sim.on_update
+        def junnu_physics():
+            log.append(("update", sim.tick, sim.now))
+
+        @sim.on_render
+        def laddu_draw():
+            log.append(("render", sim.alpha, sim.accumulator, sim.tick))
+
+        def run_frames():
+            log.clear()
+            sim.frame(150 * ms)
+            sim.frame(75 * ms)
+            return list(log), sim.now, sim.tick, sim.accumulator, sim.alpha
+
+        first = run_frames()
+        sim.reset()
+        second_run = run_frames()
+        self.assertEqual(first, second_run)
+        self.assertEqual(first[0][0], ("update", 1, _zero() + 100 * ms))
+
+    def test_reset_drops_pending_shreds(self):
+        sim = SimClock(second)
+        log = []
+
+        def junnu():
+            log.append(("junnu", sim.now))
+            yield second
+            log.append(("after-yield", sim.now))
+            yield second
+            log.append(("should-not-run", sim.now))
+
+        sim.spork(junnu())
+        sim.step(1)
+        self.assertEqual(
+            log,
+            [("junnu", _zero()), ("after-yield", _zero() + second)],
+        )
+        # junnu is pending for a later wake; reset drops the queue.
+        sim.reset()
+        self.assertEqual(sim.now, Time(0))
+        self.assertEqual(sim.tick, 0)
+        self.assertIsNone(sim.next_wake)
+        log.clear()
+        sim.step(2)
+        self.assertEqual(log, [])
+
+    def test_lerp_uses_alpha_when_t_omitted(self):
+        sim = SimClock(second)
+        seen = []
+
+        @sim.on_render
+        def laddu_draw():
+            seen.append(lerp(0, 10))
+            seen.append(sim.lerp(100, 200))
+
+        with sim:
+            sim.frame(500 * ms)
+        self.assertEqual(seen, [Fraction(5), Fraction(150)])
+        self.assertEqual(lerp(0, 10, Fraction(1, 4)), Fraction(5, 2))
+        self.assertEqual(sim.lerp(0, 8, 0.5), 4.0)
+
+    def test_lerp_without_t_needs_sim_clock(self):
+        with self.assertRaisesRegex(RuntimeError, "no current clock"):
+            lerp(0, 1)
+        from torq import Clock
+
+        with Clock():
+            with self.assertRaisesRegex(TypeError, "SimClock"):
+                lerp(0, 1)
+
+    def test_reset_illegal_from_shred_or_reentry(self):
+        sim = SimClock(second)
+
+        def from_shred():
+            sim.reset()
+            if False:
+                yield second
+
+        sim.spork(from_shred())
+        with self.assertRaisesRegex(TypeError, "reset"):
+            sim.run()
+
+        @sim.on_update
+        def bad():
+            sim.reset()
+
+        with self.assertRaisesRegex(RuntimeError, "reset"):
+            sim.step(1)

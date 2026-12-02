@@ -8,7 +8,7 @@ Lab: ``Protocol``, ``Session``, ``Stimulus``, ``Window`` for timed stimuli and
 DAQ windows (see ``torq.lab``).
 """
 
-from torq.clock import Clock, Shred, SimClock
+from torq.clock import Clock, Shred, SimClock, lerp
 from torq.context import current_clock
 from torq.ergo import Pat, ShredCall, ShredFn, at, every, now, p, shred, spork, until, wait
 from torq.lab import (
@@ -52,6 +52,7 @@ __all__ = [
     "at",
     "current_clock",
     "every",
+    "lerp",
     "minute",
     "ms",
     "now",
