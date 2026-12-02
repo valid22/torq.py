@@ -145,7 +145,7 @@ Requires built `torq._audio` (`bash torq/native/build_audio.sh`).
 | --- | --- |
 | `.dac`, `.blackhole` | Sinks |
 | `.sample_rate`, `.channels`, `.now_samples` | Engine state |
-| Factories | `SinOsc`, `TriOsc`, `SawOsc`, `SqrOsc`, `Noise`, `Gain`, `ADSR`, `LPF`, `HPF`, `Delay`, `Pan`, `Clarinet`, `BlowBotl`, `Plucked` |
+| Factories | `SinOsc`, `TriOsc`, `SawOsc`, `SqrOsc`, `Noise`, `Gain`, `ADSR`, `LPF`, `HPF`, `Delay`, `Pan`, `Clarinet`, `BlowBotl`, `Plucked`, `Brass`, `Saxofony`, `NRev`, `Chorus` |
 | `.connect(src, dst)` | Same as `src >> dst` |
 | `.render(n)` / `.render_dur(dur)` | Offline buffers — mono `(N,)` or stereo `(N, 2)` |
 | `.render_while(clock, until=Time)` | Interleave shreds + offline render |
@@ -160,9 +160,10 @@ Requires built `torq._audio` (`bash torq/native/build_audio.sh`).
 - `SqrOsc.width`; `Gain.gain`; `Pan.pan`
 - `ADSR.keyOn` / `keyOff` (and snake_case aliases)
 - `Delay.delay`, `.mix`, `.feedback`
-- STK: `noteOn(amp=0.5)` / `noteOff(amp=0.5)`
+- STK instruments: `noteOn(amp=0.5)` / `noteOff(amp=0.5)`
+- `NRev.t60`, `.mix`; `Chorus.depth`, `.frequency`, `.mix`
 
-Sources (oscs, Noise, STK instruments) do not accept audio inputs.
+Sources (oscs, Noise, STK instruments) do not accept audio inputs. STK effects (`NRev`, `Chorus`) do.
 
 ### Helpers
 

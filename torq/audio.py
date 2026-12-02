@@ -280,6 +280,88 @@ class Plucked(_StkInstrument):
         super().__init__(engine, engine._raw.plucked(_as_float(freq, "freq")))
 
 
+class Brass(_StkInstrument):
+    def __init__(self, engine: "AudioEngine", freq: float = 220.0):
+        super().__init__(engine, engine._raw.brass(_as_float(freq, "freq")))
+
+
+class Saxofony(_StkInstrument):
+    def __init__(self, engine: "AudioEngine", freq: float = 220.0):
+        super().__init__(engine, engine._raw.saxofony(_as_float(freq, "freq")))
+
+
+class NRev(UGen):
+    """STK NRev reverberator (mono in → stereo wet). ``t60`` is decay time in seconds."""
+
+    def __init__(self, engine: "AudioEngine", t60: float = 1.0, mix: float = 0.5):
+        super().__init__(
+            engine,
+            engine._raw.nrev(_as_float(t60, "t60"), _as_float(mix, "mix")),
+        )
+
+    @property
+    def t60(self) -> float:
+        return self.engine._raw.get_t60(self.id)
+
+    @t60.setter
+    def t60(self, value):
+        self.engine._raw.set_t60(self.id, _as_float(value, "t60"))
+
+    @property
+    def mix(self) -> float:
+        return self.engine._raw.get_mix(self.id)
+
+    @mix.setter
+    def mix(self, value):
+        self.engine._raw.set_mix(self.id, _as_float(value, "mix"))
+
+
+class Chorus(UGen):
+    """STK chorus (mono in → stereo wet). ``base_delay`` is in samples."""
+
+    def __init__(
+        self,
+        engine: "AudioEngine",
+        base_delay: float = 6000.0,
+        depth: float = 0.2,
+        frequency: float = 1.5,
+        mix: float = 0.5,
+    ):
+        super().__init__(
+            engine,
+            engine._raw.chorus(
+                _as_float(base_delay, "base_delay"),
+                _as_float(depth, "depth"),
+                _as_float(frequency, "frequency"),
+                _as_float(mix, "mix"),
+            ),
+        )
+
+    @property
+    def depth(self) -> float:
+        return self.engine._raw.get_mod_depth(self.id)
+
+    @depth.setter
+    def depth(self, value):
+        self.engine._raw.set_mod_depth(self.id, _as_float(value, "depth"))
+
+    @property
+    def frequency(self) -> float:
+        return self.engine._raw.get_mod_frequency(self.id)
+
+    @frequency.setter
+    def frequency(self, value):
+        self.engine._raw.set_mod_frequency(self.id, _as_float(value, "frequency"))
+
+    @property
+    def mix(self) -> float:
+        return self.engine._raw.get_mix(self.id)
+
+    @mix.setter
+    def mix(self, value):
+        self.engine._raw.set_mix(self.id, _as_float(value, "mix"))
+
+
 def _reshape_render(raw: bytes, n_samples: int, channels: int):
     try:
         import numpy as np
@@ -369,6 +451,24 @@ class AudioEngine:
 
     def Plucked(self, freq: float = 220.0) -> Plucked:
         return Plucked(self, freq)
+
+    def Brass(self, freq: float = 220.0) -> Brass:
+        return Brass(self, freq)
+
+    def Saxofony(self, freq: float = 220.0) -> Saxofony:
+        return Saxofony(self, freq)
+
+    def NRev(self, t60: float = 1.0, mix: float = 0.5) -> NRev:
+        return NRev(self, t60, mix)
+
+    def Chorus(
+        self,
+        base_delay: float = 6000.0,
+        depth: float = 0.2,
+        frequency: float = 1.5,
+        mix: float = 0.5,
+    ) -> Chorus:
+        return Chorus(self, base_delay, depth, frequency, mix)
 
     def connect(self, src: UGen, dst: UGen) -> None:
         if src.engine is not self or dst.engine is not self:
