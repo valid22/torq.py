@@ -25,7 +25,7 @@ from torq.audio import AudioEngine
 ```python
 from torq import Clock, SimClock, Time, Dur, second, ms, samp, minute
 from torq import spork, now, wait, until, every, at, Pat, p, shred
-from torq import Protocol, Stimulus, Window, StubDriver, StubDAQ
+from torq import Protocol, Stimulus, Window, StubDriver, StubDAQ, StimulusDriver, DAQDevice
 from torq.cues import CueSchedule, StubBackend, MidoBackend, CompositeBackend, has_mido
 from torq.lab import Protocol, Stimulus, Window, StubDriver, StubDAQ  # also re-exported
 from torq.audio import AudioEngine, write_wav, has_output_device
@@ -38,7 +38,7 @@ from torq.audio import AudioEngine, write_wav, has_output_device
 - **Audio:** graph with `>>`, drive params from shreds, `render_while(clock, until=...)` offline or `play_while` if a device exists. STK instruments are torq.py UGens on the sample clock.
 - **Cues:** `CueSchedule` stamps MIDI/DMX at logical `now`; `events()` is deterministic offline; live sinks: `StubBackend` (DMX frames + note tracking), `MidoBackend`, `CompositeBackend`.
 - **Sim:** `SimClock(dt)` fixed-timestep `step(n)` / `on_step`; shreds then hooks at each boundary; replay-stable.
-- **Lab:** `Protocol.plan()` → deterministic offline `Timeline`; `.run(clock)` fires stubs or your hardware on the same clock.
+- **Lab:** `Protocol.plan()` → deterministic offline `Timeline`; `.run(clock)` fires `StimulusDriver` / `DAQDevice` (stubs or hardware) on the same clock.
 
 ## Anti-patterns
 

@@ -2,8 +2,9 @@
 
 ``Stimulus`` onsets, DAQ ``Window`` acquisition intervals, and ``Protocol``
 sequences share the same ``Time`` / ``Dur`` model as musical shreds. Hardware
-is optional: ``StubDriver`` / ``StubDAQ`` record events; ``Protocol.plan()``
-always builds a deterministic offline ``Timeline`` with no devices.
+is optional: subclass ``StimulusDriver`` / ``DAQDevice`` (or use the recording
+``StubDriver`` / ``StubDAQ``). ``Protocol.plan()`` always builds a deterministic
+offline ``Timeline`` with no devices.
 """
 
 from __future__ import annotations
@@ -197,50 +198,393 @@ class Timeline:
         )
 
 
-class StubDriver:
-    """Records stimulus edges. Swap for a real TTL / LED / sound driver."""
+def _as_level(value, what="level"):
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)) and value in (0, 1):
+        return bool(value)
+    raise TypeError(f"{what} must be a bool or 0/1")
 
-    def __init__(self):
-        self.log = []
+
+def _positive_rate(value, what="sample rate"):
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise ValueError(f"{what} must be a positive integer")
+    return value
+
+
+class StimulusDriver:
+    """Base stimulus / TTL sink. Protocol calls ``stimulus_on`` / ``off`` / ``mark``.
+
+    Richer line helpers (``set_line``, ``pulse``, ``arm`` / ``disarm``) are for
+    custom shreds and hardware backends; defaults are no-ops.
+    """
+
+    def arm(self):
+        return None
+
+    def disarm(self):
+        return None
+
+    def reset(self):
+        return None
 
     def stimulus_on(self, stim, when):
-        self.log.append(("stimulus_on", stim.name, when, stim.payload))
+        return None
 
     def stimulus_off(self, stim, when):
-        self.log.append(("stimulus_off", stim.name, when, stim.payload))
+        return None
+
+    def mark(self, name, when):
+        return None
+
+    def set_line(self, line, level, when=None):
+        return None
+
+    def pulse(self, line, *, when=None):
+        return None
+
+    def get_line(self, line):
+        return False
+
+    @property
+    def armed(self):
+        return False
+
+    @property
+    def active(self):
+        return ()
 
 
-class StubDAQ:
-    """Records acquisition windows and fills stub sample buffers."""
+class StubDriver(StimulusDriver):
+    """Records stimulus edges and digital lines. Swap for a real TTL / LED driver.
 
-    def __init__(self, sample_rate=1000):
-        if isinstance(sample_rate, bool) or not isinstance(sample_rate, int) or sample_rate <= 0:
-            raise ValueError("sample rate must be a positive integer")
-        self.sample_rate = sample_rate
+    ``log`` keeps protocol stimulus edges only (stable for tests). ``ops`` records
+    every driver call, including ``arm`` / ``set_line`` / ``mark``.
+    """
+
+    def __init__(self, lines=()):
         self.log = []
-        self.buffers = {}
-        self._open = {}
+        self.ops = []
+        self._armed = False
+        self._lines = {name: False for name in _channels(lines)}
+        self._active = {}
+
+    @property
+    def armed(self):
+        return self._armed
+
+    @property
+    def active(self):
+        return tuple(self._active)
+
+    @property
+    def lines(self):
+        return dict(self._lines)
+
+    def arm(self):
+        self._armed = True
+        self.ops.append(("arm",))
+
+    def disarm(self):
+        self._armed = False
+        self.ops.append(("disarm",))
+
+    def reset(self):
+        self._active.clear()
+        for name in self._lines:
+            self._lines[name] = False
+        self.ops.append(("reset",))
+
+    def clear(self):
+        self.log.clear()
+        self.ops.clear()
+        self.reset()
+
+    def get_line(self, line):
+        if not isinstance(line, str) or not line:
+            raise TypeError("line name must be a non-empty string")
+        return bool(self._lines.get(line, False))
+
+    def set_line(self, line, level, when=None):
+        if not isinstance(line, str) or not line:
+            raise TypeError("line name must be a non-empty string")
+        level = _as_level(level, "line level")
+        self._lines[line] = level
+        self.ops.append(("set_line", line, level, when))
+
+    def pulse(self, line, *, when=None):
+        """Momentary high→low edge on a digital line (stub records both levels)."""
+        self.set_line(line, True, when=when)
+        self.set_line(line, False, when=when)
+
+    def _line_from_payload(self, payload):
+        if isinstance(payload, dict) and "line" in payload:
+            line = payload["line"]
+            if not isinstance(line, str) or not line:
+                raise TypeError("stimulus payload 'line' must be a non-empty string")
+            return line
+        return None
+
+    def stimulus_on(self, stim, when):
+        self._active[stim.name] = stim
+        entry = ("stimulus_on", stim.name, when, stim.payload)
+        self.log.append(entry)
+        self.ops.append(entry)
+        line = self._line_from_payload(stim.payload)
+        if line is not None:
+            self.set_line(line, True, when=when)
+
+    def stimulus_off(self, stim, when):
+        self._active.pop(stim.name, None)
+        entry = ("stimulus_off", stim.name, when, stim.payload)
+        self.log.append(entry)
+        self.ops.append(entry)
+        line = self._line_from_payload(stim.payload)
+        if line is not None:
+            self.set_line(line, False, when=when)
+
+    def mark(self, name, when):
+        self.ops.append(("mark", name, when))
+
+
+class SampleRecord:
+    """One closed DAQ acquisition window (stub or hardware backend)."""
+
+    __slots__ = ("name", "start", "end", "channels", "rate", "samples", "by_channel", "marks")
+
+    def __init__(self, name, start, end, channels, rate, samples, by_channel, marks=()):
+        self.name = name
+        self.start = start
+        self.end = end
+        self.channels = tuple(channels)
+        self.rate = rate
+        self.samples = list(samples)
+        self.by_channel = {ch: list(vals) for ch, vals in by_channel.items()}
+        self.marks = tuple(marks)
+
+    def as_dict(self):
+        return {
+            "name": self.name,
+            "start": self.start,
+            "end": self.end,
+            "channels": self.channels,
+            "rate": self.rate,
+            "samples": list(self.samples),
+            "by_channel": {ch: list(vals) for ch, vals in self.by_channel.items()},
+            "marks": list(self.marks),
+        }
+
+    def __eq__(self, other):
+        if not isinstance(other, SampleRecord):
+            return NotImplemented
+        return self.as_dict() == other.as_dict()
+
+    def __repr__(self):
+        return (
+            f"SampleRecord({self.name!r}, start={self.start!r}, end={self.end!r}, "
+            f"rate={self.rate}, n={len(self.samples)})"
+        )
+
+
+class DAQDevice:
+    """Base acquisition device. Protocol calls ``window_open`` / ``close`` / ``mark``.
+
+    ``configure`` / ``arm`` / ``inject`` support richer backends; defaults are no-ops.
+    """
+
+    def configure(self, *, channels=None, rate=None):
+        return None
+
+    def arm(self):
+        return None
+
+    def disarm(self):
+        return None
+
+    def reset(self):
+        return None
 
     def window_open(self, window, when):
-        self._open[window.name] = when
-        self.log.append(("window_open", window.name, when, window.channels))
+        return None
 
     def window_close(self, window, when):
-        start = self._open.pop(window.name, when)
+        return None
+
+    def mark(self, name, when):
+        return None
+
+    def inject(self, when, values, *, window=None):
+        return None
+
+    @property
+    def armed(self):
+        return False
+
+
+class StubDAQ(DAQDevice):
+    """Records acquisition windows and fills stub sample buffers.
+
+    ``log`` keeps window open/close edges. ``ops`` records every DAQ call.
+    ``buffers`` maps window name → list of dict snapshots; ``records`` holds
+    typed ``SampleRecord`` values in close order.
+    """
+
+    def __init__(self, sample_rate=1000, channels=()):
+        self.sample_rate = _positive_rate(sample_rate)
+        self.channels = _channels(channels)
+        self.log = []
+        self.ops = []
+        self.buffers = {}
+        self.records = []
+        self._armed = False
+        self._open = {}
+
+    @property
+    def armed(self):
+        return self._armed
+
+    @property
+    def open_windows(self):
+        return tuple(self._open)
+
+    def configure(self, *, channels=None, rate=None):
+        if channels is not None:
+            self.channels = _channels(channels)
+        if rate is not None:
+            self.sample_rate = _positive_rate(rate, "configure rate")
+        self.ops.append(("configure", self.channels, self.sample_rate))
+
+    def arm(self):
+        self._armed = True
+        self.ops.append(("arm",))
+
+    def disarm(self):
+        self._armed = False
+        self.ops.append(("disarm",))
+
+    def reset(self):
+        self._open.clear()
+        self.ops.append(("reset",))
+
+    def clear(self):
+        self.log.clear()
+        self.ops.clear()
+        self.buffers.clear()
+        self.records.clear()
+        self.reset()
+
+    def _sample_index(self, start, when, rate):
+        idx = int((when - start).seconds * rate)
+        if idx < 0:
+            return 0
+        return idx
+
+    def window_open(self, window, when):
         rate = window.rate if window.rate is not None else self.sample_rate
+        channels = window.channels if window.channels else self.channels
+        self._open[window.name] = {
+            "window": window,
+            "start": when,
+            "rate": rate,
+            "channels": channels,
+            "marks": [],
+            "writes": [],
+        }
+        entry = ("window_open", window.name, when, channels)
+        self.log.append(entry)
+        self.ops.append(entry)
+
+    def window_close(self, window, when):
+        state = self._open.pop(window.name, None)
+        if state is None:
+            start = when
+            rate = window.rate if window.rate is not None else self.sample_rate
+            channels = window.channels if window.channels else self.channels
+            marks = []
+            writes = []
+        else:
+            start = state["start"]
+            rate = state["rate"]
+            channels = state["channels"]
+            marks = list(state["marks"])
+            writes = list(state["writes"])
         n = int((when - start).seconds * rate)
         if n < 0:
             n = 0
         samples = [0.0] * n
-        record = {
-            "start": start,
-            "end": when,
-            "channels": window.channels,
-            "rate": rate,
-            "samples": samples,
-        }
-        self.buffers.setdefault(window.name, []).append(record)
-        self.log.append(("window_close", window.name, when, window.channels))
+        by_channel = {ch: [0.0] * n for ch in channels}
+        for idx, mapping in writes:
+            if idx >= n:
+                continue
+            for ch, value in mapping.items():
+                if ch in by_channel:
+                    by_channel[ch][idx] = float(value)
+            if channels:
+                # flat timeline follows the first configured channel
+                first = channels[0]
+                if first in mapping:
+                    samples[idx] = float(mapping[first])
+            elif len(mapping) == 1:
+                samples[idx] = float(next(iter(mapping.values())))
+        record = SampleRecord(
+            window.name,
+            start,
+            when,
+            channels,
+            rate,
+            samples,
+            by_channel,
+            marks=marks,
+        )
+        self.records.append(record)
+        self.buffers.setdefault(window.name, []).append(record.as_dict())
+        entry = ("window_close", window.name, when, channels)
+        self.log.append(entry)
+        self.ops.append(entry)
+
+    def mark(self, name, when):
+        self.ops.append(("mark", name, when))
+        for state in self._open.values():
+            state["marks"].append((name, when))
+
+    def inject(self, when, values, *, window=None):
+        """Write stub sample values into open window(s) at logical ``when``."""
+        if isinstance(values, dict):
+            mapping = {str(k): float(v) for k, v in values.items()}
+        else:
+            try:
+                seq = list(values)
+            except TypeError as exc:
+                raise TypeError("inject values must be a mapping or sequence") from exc
+            mapping = None
+        targets = []
+        if window is None:
+            targets = list(self._open.values())
+        else:
+            key = window if isinstance(window, str) else window.name
+            if key not in self._open:
+                raise KeyError(f"window {key!r} is not open")
+            targets = [self._open[key]]
+        for state in targets:
+            channels = state["channels"]
+            if mapping is None:
+                if channels and len(seq) != len(channels):
+                    raise ValueError("inject sequence length must match window channels")
+                if channels:
+                    mapping_use = {ch: float(val) for ch, val in zip(channels, seq)}
+                else:
+                    if len(seq) != 1:
+                        raise ValueError("inject sequence needs one value when no channels")
+                    mapping_use = {"": float(seq[0])}
+            else:
+                mapping_use = mapping
+            idx = self._sample_index(state["start"], when, state["rate"])
+            state["writes"].append((idx, mapping_use))
+        win_key = None
+        if window is not None:
+            win_key = window if isinstance(window, str) else window.name
+        payload = dict(values) if isinstance(values, dict) else tuple(values)
+        self.ops.append(("inject", when, payload, win_key))
 
 
 def _dispatch(event, *, driver, daq, fired):
@@ -253,6 +597,11 @@ def _dispatch(event, *, driver, daq, fired):
         daq.window_open(event.ref, event.time)
     elif event.kind == "window_close" and daq is not None:
         daq.window_close(event.ref, event.time)
+    elif event.kind == "mark":
+        if driver is not None:
+            driver.mark(event.name, event.time)
+        if daq is not None:
+            daq.mark(event.name, event.time)
 
 
 class Protocol:
@@ -416,7 +765,8 @@ class Protocol:
         """Generator shred: wake at each planned edge and dispatch stubs.
 
         Use as ``clock.spork(protocol.play(...))`` then ``clock.run()``, or
-        call ``protocol.run(clock)``.
+        call ``protocol.run(clock)``. Marks are forwarded to ``driver.mark`` /
+        ``daq.mark`` when those backends are provided.
         """
         timeline = self.plan(origin=origin)
         if fired is None:
@@ -439,13 +789,29 @@ class Protocol:
 
         return shred()
 
-    def run(self, clock, *, origin=None, driver=None, daq=None):
-        """Spork ``play`` on ``clock``, drain shreds, return ``(timeline, fired)``."""
+    def run(self, clock, *, origin=None, driver=None, daq=None, arm=True):
+        """Spork ``play`` on ``clock``, drain shreds, return ``(timeline, fired)``.
+
+        When ``arm`` is true (default), call ``arm`` / ``disarm`` on the driver
+        and DAQ around the run so backends can prepare hardware or stub state.
+        """
         fired = []
         timeline = self.plan(origin=origin)
-        with clock:
-            clock.spork(self.play(origin=origin, driver=driver, daq=daq, fired=fired))
-        clock.run()
+        if arm:
+            if driver is not None:
+                driver.arm()
+            if daq is not None:
+                daq.arm()
+        try:
+            with clock:
+                clock.spork(self.play(origin=origin, driver=driver, daq=daq, fired=fired))
+            clock.run()
+        finally:
+            if arm:
+                if driver is not None:
+                    driver.disarm()
+                if daq is not None:
+                    daq.disarm()
         return timeline, fired
 
     def __repr__(self):
@@ -456,8 +822,11 @@ class Protocol:
 
 
 __all__ = [
+    "DAQDevice",
     "Protocol",
+    "SampleRecord",
     "Stimulus",
+    "StimulusDriver",
     "StubDAQ",
     "StubDriver",
     "Timeline",

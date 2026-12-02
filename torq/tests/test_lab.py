@@ -4,8 +4,11 @@ import unittest
 
 from torq import Clock, Time, ms, second
 from torq.lab import (
+    DAQDevice,
     Protocol,
+    SampleRecord,
     Stimulus,
+    StimulusDriver,
     StubDAQ,
     StubDriver,
     Timeline,
@@ -136,6 +139,19 @@ class ProtocolRunTest(unittest.TestCase):
         self.assertEqual(buf["end"], _zero() + 100 * ms)
         self.assertEqual(len(buf["samples"]), 100)
         self.assertEqual(buf["channels"], ("mic",))
+        self.assertEqual(buf["by_channel"]["mic"], [0.0] * 100)
+        self.assertEqual(
+            buf["marks"],
+            [("start", _zero()), ("end", _zero() + 100 * ms)],
+        )
+        self.assertTrue(driver.ops[0] == ("arm",))
+        self.assertTrue(driver.ops[-1] == ("disarm",))
+        self.assertIn(("mark", "start", _zero()), driver.ops)
+        self.assertIn(("mark", "start", _zero()), daq.ops)
+        self.assertFalse(driver.armed)
+        self.assertFalse(daq.armed)
+        self.assertEqual(len(daq.records), 1)
+        self.assertIsInstance(daq.records[0], SampleRecord)
 
     def test_two_runs_match(self):
         def once():
@@ -182,6 +198,81 @@ class TimelineTest(unittest.TestCase):
             [e.kind for e in timeline.events],
             ["window_open", "stimulus_on", "mark", "stimulus_off", "window_close"],
         )
+
+
+class DriverInterfaceTest(unittest.TestCase):
+    def test_base_classes_are_noop_safe(self):
+        driver = StimulusDriver()
+        daq = DAQDevice()
+        stim = Stimulus("x", ms, ms)
+        win = Window("w", ms, ms, channels="ch0")
+        when = _zero()
+        driver.arm()
+        driver.stimulus_on(stim, when)
+        driver.mark("m", when)
+        driver.set_line("ttl0", True, when=when)
+        driver.pulse("ttl0", when=when)
+        driver.stimulus_off(stim, when)
+        driver.disarm()
+        daq.configure(channels=("ch0",), rate=500)
+        daq.arm()
+        daq.window_open(win, when)
+        daq.inject(when, {"ch0": 1.0})
+        daq.mark("m", when)
+        daq.window_close(win, when)
+        daq.disarm()
+        self.assertFalse(driver.armed)
+        self.assertFalse(daq.armed)
+
+    def test_stub_driver_lines_and_payload(self):
+        driver = StubDriver(lines=("ttl0", "ttl1"))
+        self.assertEqual(driver.lines, {"ttl0": False, "ttl1": False})
+        stim = Stimulus("flash", 0 * ms, 10 * ms, payload={"line": "ttl0", "v": 5})
+        driver.arm()
+        driver.stimulus_on(stim, _zero())
+        self.assertTrue(driver.get_line("ttl0"))
+        self.assertEqual(driver.active, ("flash",))
+        driver.stimulus_off(stim, _zero() + 10 * ms)
+        self.assertFalse(driver.get_line("ttl0"))
+        self.assertEqual(driver.active, ())
+        driver.pulse("ttl1", when=_zero() + 20 * ms)
+        self.assertFalse(driver.get_line("ttl1"))
+        self.assertEqual(
+            [op[0] for op in driver.ops if op[0] == "set_line"],
+            ["set_line", "set_line", "set_line", "set_line"],
+        )
+        with self.assertRaises(TypeError):
+            driver.set_line("ttl0", 2)
+
+    def test_stub_daq_inject_and_configure(self):
+        daq = StubDAQ(sample_rate=1000)
+        daq.configure(channels=("mic", "force"), rate=1000)
+        win = Window("adc", 0 * ms, 10 * ms, channels=("mic", "force"), rate=1000)
+        daq.arm()
+        daq.window_open(win, _zero())
+        daq.inject(_zero() + 4 * ms, {"mic": 0.5, "force": -1.0})
+        daq.inject(_zero() + 5 * ms, [0.25, 2.0], window="adc")
+        daq.mark("peak", _zero() + 5 * ms)
+        daq.window_close(win, _zero() + 10 * ms)
+        rec = daq.records[0]
+        self.assertEqual(len(rec.samples), 10)
+        self.assertEqual(rec.by_channel["mic"][4], 0.5)
+        self.assertEqual(rec.by_channel["force"][4], -1.0)
+        self.assertEqual(rec.by_channel["mic"][5], 0.25)
+        self.assertEqual(rec.by_channel["force"][5], 2.0)
+        self.assertEqual(rec.samples[4], 0.5)  # flat follows first channel
+        self.assertEqual(rec.marks, (("peak", _zero() + 5 * ms),))
+        self.assertEqual(daq.open_windows, ())
+        with self.assertRaises(KeyError):
+            daq.inject(_zero(), {"mic": 1.0}, window="adc")
+
+    def test_run_without_arm(self):
+        proto = Protocol("x").stimulus("a", duration=ms)
+        driver = StubDriver()
+        timeline, fired = proto.run(Clock(), driver=driver, arm=False)
+        self.assertEqual([e.kind for e in fired], ["stimulus_on", "stimulus_off"])
+        self.assertNotIn(("arm",), driver.ops)
+        self.assertEqual(len(timeline.events), 2)
 
 
 if __name__ == "__main__":

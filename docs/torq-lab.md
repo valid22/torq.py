@@ -2,14 +2,19 @@
 
 Scientific-instrument helpers on the same logical clock as musical shreds.
 `Stimulus`, `Window`, and `Protocol` live in `torq.lab` (also re-exported from
-`torq`). Hardware drivers are optional stubs; `Protocol.plan()` always builds
-a deterministic offline `Timeline` with no devices.
+`torq`). Hardware backends implement `StimulusDriver` / `DAQDevice`; the
+shipping stubs record edges for dry-run. `Protocol.plan()` always builds a
+deterministic offline `Timeline` with no devices.
 
 ## Imports
 
 ```python
 from torq import Clock, ms, second
-from torq.lab import Protocol, Stimulus, Window, Timeline, StubDriver, StubDAQ
+from torq.lab import (
+    Protocol, Stimulus, Window, Timeline,
+    StimulusDriver, DAQDevice, SampleRecord,
+    StubDriver, StubDAQ,
+)
 # or: from torq import Protocol, Stimulus, Window, StubDriver, StubDAQ
 ```
 
@@ -21,7 +26,8 @@ from torq.lab import Protocol, Stimulus, Window, Timeline, StubDriver, StubDAQ
 | `Window` | DAQ acquisition interval (channels, optional rate) |
 | `Protocol` | Sequence builder — cursor, waits/ISIs, marks, `times`/`extend` |
 | `Timeline` | Sorted offline edges: open/on/mark/off/close |
-| `StubDriver` / `StubDAQ` | Record edges / fill zero buffers — swap for real TTL/ADC later |
+| `StimulusDriver` / `DAQDevice` | Base interfaces — subclass for real TTL/ADC |
+| `StubDriver` / `StubDAQ` | Recording stubs — lines, arm/disarm, inject, `SampleRecord` |
 
 Same wake rules as shreds: rational `Time`/`Dur`, no wall sleep. At one instant,
 edges sort `window_open` → `stimulus_on` → `mark` → `stimulus_off` → `window_close`
@@ -60,12 +66,17 @@ pushing the cursor past a longer sibling.
 
 ```python
 clock = Clock()
-driver = StubDriver()
+driver = StubDriver(lines=("ttl0",))
 daq = StubDAQ(sample_rate=1000)
 timeline, fired = proto.run(clock, driver=driver, daq=daq)
 # fired matches timeline; daq.buffers["adc"][0]["samples"] has 100 stub zeros
+# marks land in driver.ops / daq.ops and inside the closed SampleRecord
 # clock.now == 100ms
 ```
+
+`run(..., arm=True)` (default) calls `arm` / `disarm` around the session.
+Stimulus edges stay in `driver.log`; the fuller `driver.ops` / `daq.ops` trails
+include arm, marks, line changes, and injects.
 
 Or spork the generator yourself:
 
@@ -83,8 +94,37 @@ block = trial.times(3)          # 150 ms total, three flashes
 block.extend(Protocol("tail").mark("done"))
 ```
 
+## Richer driver / DAQ surfaces
+
+### Stimulus lines
+
+`StubDriver` tracks named digital lines. A stimulus payload may include
+`{"line": "ttl0"}` so `stimulus_on` / `off` raise and lower that line. Custom
+shreds can also call `set_line` / `pulse` directly:
+
+```python
+driver = StubDriver(lines=("ttl0", "gate"))
+driver.arm()
+driver.set_line("gate", True, when=clock.now)
+driver.pulse("ttl0", when=clock.now)
+```
+
+### DAQ configure, inject, records
+
+```python
+daq = StubDAQ(sample_rate=1000)
+daq.configure(channels=("mic", "force"), rate=1000)
+daq.arm()
+# … after window_open via Protocol or by hand …
+daq.inject(clock.now, {"mic": 0.5, "force": -1.0})
+# on close: SampleRecord with by_channel buffers + in-window marks
+rec = daq.records[-1]
+rec.by_channel["mic"]
+rec.as_dict()   # same shape as daq.buffers[name][-1]
+```
+
 ## Hardware later
 
-Replace `StubDriver.stimulus_on/off` and `StubDAQ.window_open/close` with your
+Subclass `StimulusDriver` and `DAQDevice` (or replace the stub methods) for your
 TTL, LED, audio, or ADC backend. Timing stays on Torque’s clock either way —
 `plan()` remains the offline source of truth for schedules and tests.

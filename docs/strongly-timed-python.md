@@ -249,7 +249,7 @@ g++ -std=c++17 -O2 -shared -fPIC $(python3-config --includes) \
 
 ## Lab timing
 
-Timed stimuli, DAQ acquisition windows, and experiment protocols schedule on the same logical clock — see [torq-lab.md](./torq-lab.md). `Protocol.plan()` is a deterministic offline timeline; hardware drivers stay optional stubs.
+Timed stimuli, DAQ acquisition windows, and experiment protocols schedule on the same logical clock — see [torq-lab.md](./torq-lab.md). `Protocol.plan()` is a deterministic offline timeline; `StimulusDriver` / `DAQDevice` (and recording stubs) stay optional.
 
 ## Audio (v2)
 

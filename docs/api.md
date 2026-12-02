@@ -19,6 +19,7 @@ from torq import (
     Pat, p, shred, ShredFn, ShredCall,
     current_clock,
     Protocol, Stimulus, Window, Timeline, TimelineEvent,
+    StimulusDriver, DAQDevice, SampleRecord,
     StubDriver, StubDAQ,
 )
 ```
@@ -88,9 +89,11 @@ Shreds may be generators (`yield dur` or `yield ~dur`) or `async def` driven by 
 | `Window` | DAQ acquisition interval (channels, optional rate) |
 | `Protocol` | Builder: `.stimulus` / `.window` / `.wait` / `.isi` / `.mark` / `.times` / `.extend` |
 | `Protocol.plan()` | Deterministic offline `Timeline` (no hardware) |
-| `Protocol.play()` / `.run(clock)` | Spork edges on the logical clock |
+| `Protocol.play()` / `.run(clock, arm=True)` | Spork edges on the logical clock; optional arm/disarm |
 | `Timeline` / `TimelineEvent` | Sorted edges (`window_open` → `stimulus_on` → `mark` → `stimulus_off` → `window_close`) |
-| `StubDriver` / `StubDAQ` | Optional stubs — record edges / fill zero buffers |
+| `StimulusDriver` / `DAQDevice` | Base hardware interfaces (no-op defaults) |
+| `StubDriver` / `StubDAQ` | Recording stubs — lines, arm/disarm, inject, marks |
+| `SampleRecord` | Closed DAQ window (`samples`, `by_channel`, in-window `marks`) |
 
 ---
 
