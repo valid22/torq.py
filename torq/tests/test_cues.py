@@ -1,10 +1,11 @@
-"""MIDI/DMX cue schedule: deterministic offline list and live stub."""
+"""MIDI/DMX cue schedule: deterministic offline list and live backends."""
 
 import unittest
 from unittest import mock
 
 from torq import Clock, Time, ms, second
 from torq.cues import (
+    CompositeBackend,
     CueBackend,
     CueEvent,
     CueSchedule,
@@ -203,7 +204,7 @@ class CueScheduleTest(unittest.TestCase):
         import mido
 
         port = mock.Mock()
-        backend = MidoBackend(port=port)
+        backend = MidoBackend(port=port, record=True)
         backend.note_on(0, 60, 100)
         backend.note_off(0, 60, 0)
         backend.cc(0, 11, 40)
@@ -214,6 +215,78 @@ class CueScheduleTest(unittest.TestCase):
         self.assertEqual(msgs[1].type, "note_off")
         self.assertEqual(msgs[2].type, "control_change")
         self.assertIsInstance(msgs[0], mido.Message)
+        self.assertEqual(len(backend.sent), 3)
+
+    def test_stub_dmx_frame_merges_partial_updates(self):
+        stub = StubBackend()
+        stub.dmx(1, ((1, 255), (3, 10)))
+        stub.dmx(1, ((3, 40), (5, 7)))
+        frame = stub.frame(1)
+        self.assertEqual(len(frame), 512)
+        self.assertEqual(frame[0], 255)  # channel 1 kept
+        self.assertEqual(frame[2], 40)  # channel 3 overwritten
+        self.assertEqual(frame[4], 7)  # channel 5 set
+        self.assertEqual(stub.level(1, 1), 255)
+        self.assertEqual(stub.level(1, 2), 0)
+        self.assertEqual(stub.universes(), (1,))
+        stub.blackout(1)
+        self.assertEqual(stub.frame(1), bytes(512))
+        self.assertEqual(stub.sent[-1], ("blackout", 1))
+
+    def test_stub_tracks_active_notes_and_all_notes_off(self):
+        stub = StubBackend()
+        stub.note_on(0, 60, 100)
+        stub.note_on(0, 64, 80)
+        stub.note_on(1, 72, 90)
+        self.assertEqual(stub.active_notes(), frozenset({(0, 60), (0, 64), (1, 72)}))
+        stub.note_off(0, 60)
+        self.assertEqual(stub.active_notes(), frozenset({(0, 64), (1, 72)}))
+        stub.note_on(0, 64, 0)  # velocity 0 clears
+        self.assertEqual(stub.active_notes(), frozenset({(1, 72)}))
+        stub.cc(1, 123, 0)
+        self.assertEqual(stub.active_notes(), frozenset())
+
+    def test_composite_backend_fans_out(self):
+        a = StubBackend()
+        b = StubBackend()
+        composite = CompositeBackend(a, b)
+        cues = CueSchedule(Clock(), backend=composite)
+        cues.note_on(0, 60, 100)
+        cues.dmx(0, {1: 128})
+        self.assertEqual(a.sent, b.sent)
+        self.assertEqual(a.sent[0], ("note_on", 0, 60, 100))
+        self.assertEqual(a.level(0, 1), 128)
+        self.assertEqual(b.level(0, 1), 128)
+        with self.assertRaises(ValueError):
+            CompositeBackend()
+        with self.assertRaises(TypeError):
+            CompositeBackend(object())  # type: ignore[arg-type]
+
+    def test_mido_backend_context_panic_and_list_outputs(self):
+        if not has_mido():
+            self.skipTest("mido not installed")
+        port = mock.Mock()
+        with MidoBackend(port=port, record=True) as backend:
+            backend.note_on(2, 61, 90)
+            self.assertEqual(backend.active_notes(), frozenset({(2, 61)}))
+            backend.panic()
+            self.assertEqual(backend.active_notes(), frozenset())
+            # 1 note_on + 16× CC123 + 1 note_off for the tracked note
+            self.assertEqual(len(backend.sent), 1 + 16 + 1)
+            self.assertEqual(backend.sent[-1].type, "note_off")
+        names = MidoBackend.list_outputs()
+        self.assertIsInstance(names, list)
+        with self.assertRaises(ValueError):
+            MidoBackend(port=port, port_name="x")
+        with self.assertRaises(ValueError):
+            MidoBackend(port=port, virtual=True)
+
+    def test_mido_backend_open_failure_is_oserror(self):
+        if not has_mido():
+            self.skipTest("mido not installed")
+        with mock.patch("mido.open_output", side_effect=RuntimeError("no ports")):
+            with self.assertRaises(OSError):
+                MidoBackend()
 
     def test_cue_event_equality(self):
         a = CueEvent(_zero(), "note_on", channel=0, note=60, velocity=1, index=0)
