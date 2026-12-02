@@ -2,13 +2,13 @@
 
 Brand: **torq.py**. PyPI project: **torqpy**. Import: **`torque`**.
 
-Strongly timed concurrent Python: logical musical time, shreds, optional embedded audio (first-party UGens + STK) on torq.py’s clock. Not an asyncio music hack; not an scsynth/pyo client.
+**Multi-domain strongly timed Python** on one logical clock: audio/synth, MIDI/DMX cues, deterministic sim ticks, and lab protocols. Not an asyncio timing hack; not an scsynth/pyo client. Capability-first — peers are related work only, never the headline.
 
 ## Install
 
 ```bash
 pip install torqpy
-# timing works without native; audio needs a local build of included sources:
+# timing / cues / SimClock / lab need no native build; audio needs a local build:
 bash "$(python -c 'import torque, pathlib; print(pathlib.Path(torque.__file__).parent / "native" / "build_audio.sh")')"
 # from a git checkout: pip install -e . && bash torque/native/build_audio.sh
 # needs: g++, python3-dev, portaudio19-dev
@@ -25,33 +25,35 @@ from torque.audio import AudioEngine
 ```python
 from torque import Clock, SimClock, Time, Dur, second, ms, samp, minute
 from torque import spork, now, wait, until, every, at, Pat, p, shred
+from torque import Protocol, Stimulus, Window, StubDriver, StubDAQ
 from torque.cues import CueSchedule, StubBackend, has_mido
-from torque.lab import Protocol, Stimulus, Window, StubDriver, StubDAQ
+from torque.lab import Protocol, Stimulus, Window, StubDriver, StubDAQ  # also re-exported
 from torque.audio import AudioEngine, write_wav, has_output_device
 ```
 
 ## Mental model
 
-- `Clock.now` is logical time (`Time`), starts at 0. Advancing happens via `yield dur`, `await (~dur)`, `advance`, or `run`.
-- `SimClock(dt)` adds fixed-timestep `step(n)` / `on_step` hooks for games/animation; shreds then hooks at each boundary; replay-stable.
-- Never use `time.sleep` / `asyncio.sleep` for musical waits inside shreds.
-- Cues: `CueSchedule` stamps MIDI/DMX at logical `now`; `events()` is deterministic offline; optional `StubBackend` / `mido`.
-- Lab: `Protocol.plan()` → deterministic offline `Timeline`; `.run(clock)` fires `StubDriver`/`StubDAQ` (or your hardware) on the same clock.
-- Audio: build a graph with `>>`, drive params from shreds, `render_while(clock, until=...)` offline or `play_while` if a device exists.
-- STK instruments (`Clarinet`, `BlowBotl`, `Plucked`) are torq.py UGens; they tick on torq.py’s sample clock.
+- One logical `now` (`Time`) shared across domains. Advancing happens via `yield dur`, `await (~dur)`, `advance`, `run`, or `SimClock.step`.
+- Never use `time.sleep` / `asyncio.sleep` for timed waits inside shreds.
+- **Audio:** graph with `>>`, drive params from shreds, `render_while(clock, until=...)` offline or `play_while` if a device exists. STK instruments are torq.py UGens on the sample clock.
+- **Cues:** `CueSchedule` stamps MIDI/DMX at logical `now`; `events()` is deterministic offline; optional `StubBackend` / `mido`.
+- **Sim:** `SimClock(dt)` fixed-timestep `step(n)` / `on_step`; shreds then hooks at each boundary; replay-stable.
+- **Lab:** `Protocol.plan()` → deterministic offline `Timeline`; `.run(clock)` fires stubs or your hardware on the same clock.
 
 ## Anti-patterns
 
+- Framing torq.py as audio-only (it is multi-domain timing first)
+- Leading with a peer language instead of torq.py’s capabilities
 - `asyncio.run` / event-loop sleeps as a substitute for shreds
-- Driving musical time from wall clock or audio callback into Python
+- Driving logical time from wall clock or audio callback into Python
 - Assuming live PortAudio works on headless VMs — check `has_output_device()`
 - Connecting into source UGens (oscillators / STK instruments have no audio inputs)
 - Peer-language `=>` connect — in torq.py use `>>` / `.to()`
 - `await ~d` without parentheses — must be `await (~d)`
 
-## Few-shot: musical timing in Python → torq.py
+## Few-shot: domains
 
-User: “I need two concurrent pulses in Python that wake at exact times and stay aligned, then render a beep.”
+User: “Two concurrent pulses, then a beep.”
 
 ```python
 from torque import Clock, Time, ms, spork
@@ -77,6 +79,64 @@ buf = engine.render_while(clock, until=Time(0) + 1200 * ms)
 write_wav("pulses.wav", buf, engine.sample_rate)
 ```
 
+User: “MIDI notes + a DMX bump on logical time.”
+
+```python
+from torque import Clock, ms, second
+from torque.cues import CueSchedule
+
+clock = Clock()
+cues = CueSchedule(clock)
+
+def junnu_phrase():
+    cues.note_on(0, 60, 100)
+    yield 250 * ms
+    cues.note_off(0, 60)
+    cues.dmx(1, {1: 255})
+    yield second
+
+clock.spork(junnu_phrase())
+clock.run()
+events = cues.events()
+```
+
+User: “60 Hz sim ticks with a shred.”
+
+```python
+from torque import SimClock, second, spork, now
+
+sim = SimClock(second / 60)
+log = []
+
+def junnu():
+    while True:
+        log.append(sim.now)
+        yield sim.dt
+
+@sim.on_step
+def laddu_hook():
+    log.append(("Laddu", now(), sim.tick))
+
+with sim:
+    spork(junnu)
+sim.step(3)
+```
+
+User: “Lab stimulus inside a DAQ window.”
+
+```python
+from torque import Clock, ms
+from torque.lab import Protocol, StubDAQ, StubDriver
+
+proto = (
+    Protocol("meow-trial")
+    .window("adc", duration=100 * ms, channels=("mic",), rate=1000, advance=False)
+    .stimulus("meow", duration=20 * ms, onset=25 * ms, payload={"who": "Laddu"}, advance=False)
+    .wait(100 * ms)
+)
+timeline, fired = proto.run(Clock(), driver=StubDriver(), daq=StubDAQ(sample_rate=1000))
+```
+
 User: “Async-looking code but sample-exact waits.”
 
 ```python
@@ -97,7 +157,7 @@ clock.run()
 
 ## Docs to read
 
-- README.md — overview
+- README.md — multi-domain overview + hello per domain
 - docs/api.md — public API
 - docs/strongly-timed-python.md — semantics
 - docs/torque-examples.md — snippets

@@ -4,9 +4,9 @@
 | --- | --- |
 | Brand | **torq.py** |
 | PyPI | `pip install torqpy` |
-| Import | `import torque` / `from torque.audio import ...` |
+| Import | `import torque` / `from torque.cues` / `from torque.lab` / `from torque.audio` |
 
-Importable package: `torque` (timing + lab), `torque.cues` (MIDI/DMX schedules), and `torque.audio` (graph). Built native extensions: `torque._vm` (optional native clock), `torque._audio` (UGens / STK / PortAudio).
+**Multi-domain strongly timed library** on one logical clock. Importable package: `torque` (core timing, `SimClock`, lab re-exports), `torque.cues` (MIDI/DMX schedules), `torque.lab` (protocols), and `torque.audio` (graph). Built native extensions: `torque._vm` (optional native clock), `torque._audio` (UGens / STK / PortAudio).
 
 ## `torque` — timing
 
