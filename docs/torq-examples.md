@@ -251,6 +251,24 @@ sim.frame(sim.dt / 2)              # one update, alpha 0
 sim.frame(sim.dt + sim.dt / 2)      # one update, leftover alpha 1/2
 ```
 
+Replay the same hooks without building a new clock; Laddu blends with `lerp`:
+
+```python
+from torq import SimClock, lerp, second
+
+sim = SimClock(second / 60)
+
+@sim.on_render
+def laddu_draw():
+    x = lerp(0, 10)   # uses sim.alpha under with sim: / frame
+
+with sim:
+    sim.frame(sim.dt / 2)
+sim.reset()           # now/tick/accumulator cleared; hooks remain
+```
+
+Full guide: [torq-sim.md](./torq-sim.md).
+
 ## Lab protocol — stimulus inside a DAQ window
 
 junnu opens a 100 ms mic window; Laddu’s meow is the timed stimulus inside it. Full guide: [torq-lab.md](./torq-lab.md).

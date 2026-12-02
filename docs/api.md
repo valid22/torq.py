@@ -12,7 +12,7 @@
 
 ```python
 from torq import (
-    Clock, SimClock, Shred,
+    Clock, SimClock, Shred, lerp,
     Time, Dur, Wait,
     second, ms, samp, minute,
     spork, now, wait, until, every, at,
@@ -51,7 +51,7 @@ Legal arithmetic: `time±dur`, `time−time→dur`, `dur±dur`, `dur*number`, `d
 
 ### `SimClock` (fixed-timestep)
 
-Subclass of `Clock` for games / animation-style ticks. Same shred wake order; advances in exact multiples of a fixed `Dur`. Dual update/render cadence via an accumulator (`frame`).
+Subclass of `Clock` for games / animation-style ticks. Same shred wake order; advances in exact multiples of a fixed `Dur`. Dual update/render cadence via an accumulator (`frame`). Full guide: [torq-sim.md](./torq-sim.md).
 
 | Member | Meaning |
 | --- | --- |
@@ -65,6 +65,9 @@ Subclass of `Clock` for games / animation-style ticks. Same shred wake order; ad
 | `.on_render(fn)` / `@sim.on_render` | Render hook; once per `frame` after updates (not on bare `step`) |
 | `.step(n=1)` / `.run_ticks(n)` | Advance `n` fixed steps (shreds, then update hooks, each tick) |
 | `.frame(elapsed, *, max_steps=None)` | Accumulate `elapsed`, drain fixed updates, then render once |
+| `.reset()` | Back to origin: `now`/`tick`/accumulator cleared; hooks stay; pending shreds drop |
+| `.lerp(a, b, t=None)` | `a + (b - a) * t`; omit `t` to use this clock’s `alpha` |
+| `lerp(a, b, t=None)` | Module helper; omit `t` to use current `SimClock.alpha` |
 
 At each fixed boundary: shreds at that `now` (creation order), then update hooks (registration order). `frame` banks a non-negative `Dur`, runs as many ticks as fit (optionally capped by `max_steps`; leftover stays in the accumulator), then fires render hooks once. Replay-stable for the same sporks, hooks, and `step`/`frame` sequence. Hooks bind the current clock so `now()` / `spork` work. No audio required.
 
@@ -182,6 +185,7 @@ Sources (oscs, Noise, STK instruments) do not accept audio inputs. STK effects (
 
 - [strongly-timed-python.md](./strongly-timed-python.md) — semantics (includes `SimClock`)
 - [torq-examples.md](./torq-examples.md) — timing snippets
+- [torq-sim.md](./torq-sim.md) — `SimClock` step / frame / reset / lerp
 - [torq-cues.md](./torq-cues.md) — MIDI / DMX cue schedules
 - [torq-lab.md](./torq-lab.md) — stimuli / DAQ windows / protocols
 - [torq-audio.md](./torq-audio.md) — audio / STK / live
