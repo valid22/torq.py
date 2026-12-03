@@ -256,7 +256,7 @@ Either way, the language semantics stay the ones in this document: `Time` and `D
 
 ## C++ extension
 
-`torq/native/vm.cpp` builds to `torq._vm` with the repo build script (`g++`). The extension owns the sample counter `now` and the shred wake queue. Wakes are integer sample counts. `spork` assigns a creation id and queues that shred at the current sample. `yield_dur` reschedules it. When two shreds share a wake sample, the smaller creation id runs first. A zero-sample yield is placed after the shreds already waiting at that sample. `pop` returns the next id and the sample `now` has moved to, or nothing if the queue is idle or the next wake is past an until-sample.
+`torq/native/vm.cpp` builds to `torq._vm` via setuptools (`TORQ_NATIVE=1 pip install 'torqpy[native]'`) or the in-place `build_vm.sh` helper. The extension owns the sample counter `now` and the shred wake queue. Wakes are integer sample counts. `spork` assigns a creation id and queues that shred at the current sample. `yield_dur` reschedules it. When two shreds share a wake sample, the smaller creation id runs first. A zero-sample yield is placed after the shreds already waiting at that sample. `pop` returns the next id and the sample `now` has moved to, or nothing if the queue is idle or the next wake is past an until-sample.
 
 Python keeps the generators, `Time`, and `Dur`. `NativeClock` in `torq/native_clock.py` calls `spork`, `pop`, `yield_dur`, and `now_samples`, then runs the generator itself. The extension does not call back into Python, does not open an audio device, and does not sleep. It is invoked on the Python thread. It is not the audio callback described above; that callback would run this same queue without entering Python.
 
@@ -265,7 +265,8 @@ A duration must be an integer number of samples at the clock's rate. At 48000 Hz
 Build from the repo root:
 
 ```bash
-bash torq/native/build_vm.sh
+TORQ_NATIVE=1 pip install -e '.[native]'   # preferred (builds _vm + _audio)
+bash torq/native/build_vm.sh               # in-place _vm only
 ```
 
 ## Lab timing

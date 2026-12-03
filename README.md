@@ -6,15 +6,17 @@
 
 **Strongly timed concurrent Python on one logical clock** — audio/synth, MIDI/DMX cues, deterministic sim ticks, and lab protocols share the same rational `Time` / `Dur` timeline.
 
-`now` advances only when shreds yield a duration (or you `advance` / `run` / `SimClock.step` / `frame`). No wall-clock sleep for logical waits. Timing, cues, sim, and lab ship pure-Python; optional in-process audio builds locally from included sources.
+`now` advances only when shreds yield a duration (or you `advance` / `run` / `SimClock.step` / `frame`). No wall-clock sleep for logical waits. Timing, cues, sim, and lab are pure-Python; optional native `_vm` / `_audio` ship as binary wheels when available.
 
-> **Status:** research / alpha (`0.1.x`). APIs may evolve. PyPI project **`torqpy`**; import **`torq`**; brand **torq.py**.
+> **Status:** research / alpha (`0.2.x`). APIs may evolve. PyPI project **`torqpy`**; import **`torq`**; brand **torq.py**.
 
 ## Install
 
 ```bash
 pip install torqpy
 ```
+
+On platforms with a matching binary wheel (manylinux, macOS, Windows release builds), that install already includes `torq._vm` and `torq._audio`. Timing / shreds / cues / `SimClock` / lab need no native code either way.
 
 ```python
 import torq   # package name on PyPI is torqpy; import is torq
@@ -29,15 +31,18 @@ pip install -e ".[dev]"
 python3 -m unittest discover -s torq/tests
 ```
 
-### Optional native audio
+### Optional native extensions (`[native]`)
 
-Timing / shreds / cues / `SimClock` / lab need **no** native build. `torq.audio` needs the optional extension (sources ship in the wheel):
+`torq.audio` and `torq.native_clock` need the compiled extensions. Prefer a binary wheel from PyPI. When no matching wheel is available (or you are on a git checkout), build both `_vm` and `_audio` from the included sources with setuptools:
 
 ```bash
-bash "$(python -c 'import torq, pathlib; print(pathlib.Path(torq.__file__).parent / "native" / "build_audio.sh")')"
-# from a git checkout: bash torq/native/build_audio.sh
-# needs: g++, python3-dev, portaudio19-dev (PortAudio for live I/O)
+# toolchain: C++17 compiler, Python headers, PortAudio (e.g. portaudio19-dev / brew install portaudio)
+TORQ_NATIVE=1 pip install 'torqpy[native]'
+# from a git checkout:
+TORQ_NATIVE=1 pip install -e '.[native]'
 ```
+
+`TORQ_NATIVE=1` tells the setuptools `Extension` build to compile; the `[native]` extra documents that you want the native feature set. In-place helpers remain as `bash torq/native/build_vm.sh` / `build_audio.sh` if you prefer not to reinstall.
 
 ## Quickstart
 
@@ -59,7 +64,7 @@ clock.run()
 # hits at 0, 0.5s, 1s, 1.5s
 ```
 
-Laddu’s polite meow on the same clock (after building `_audio`):
+Laddu’s polite meow on the same clock (needs `_audio` from a wheel or `torqpy[native]`):
 
 ```python
 from torq import Clock, Time, ms, spork
@@ -224,7 +229,7 @@ pip install -e ".[dev]"
 python3 -m unittest discover -s torq/tests
 ```
 
-Optional native VM clock (used by some tests): `bash torq/native/build_vm.sh`.
+Optional native extensions (used by audio + some tests): `TORQ_NATIVE=1 pip install -e '.[native]'` (or the `torq/native/build_*.sh` helpers).
 
 ## License
 

@@ -14,10 +14,11 @@ try:
     from torq import _vm
 except ImportError as exc:
     raise ImportError(
-        "torq._vm is not built. From the repo root, run: "
-        "bash torq/native/build_vm.sh"
-        " (or: g++ -std=c++17 -O2 -shared -fPIC $(python3-config --includes) "
-        "-o torq/_vm$(python3-config --extension-suffix) torq/native/vm.cpp)"
+        "torq._vm is not built. Install a platform wheel (pip install torqpy) "
+        "when available, or compile from source:\n"
+        "  TORQ_NATIVE=1 pip install 'torqpy[native]'\n"
+        "Needs a C++17 compiler and Python headers.\n"
+        "From a git checkout you can also run: bash torq/native/build_vm.sh"
     ) from exc
 
 

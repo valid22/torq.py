@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Build torq._audio with vendored STK + optional PortAudio.
+# Convenience wrapper: build torq._audio in-place (same objects as setuptools Extension).
+# Preferred install path: TORQ_NATIVE=1 pip install 'torqpy[native]'
+# Needs PortAudio (e.g. portaudio19-dev / brew install portaudio).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
