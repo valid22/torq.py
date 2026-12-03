@@ -375,6 +375,7 @@ class AudioRenderTest(unittest.TestCase):
         for name, factory in (
             ("NRev", lambda e: e.NRev(t60=0.8, mix=0.5)),
             ("JCRev", lambda e: e.JCRev(t60=0.8, mix=0.5)),
+            ("PRCRev", lambda e: e.PRCRev(t60=0.8, mix=0.5)),
             ("Chorus", lambda e: e.Chorus(base_delay=2000, depth=0.3, frequency=2.0, mix=0.5)),
         ):
             with self.subTest(name=name):
@@ -402,6 +403,15 @@ class AudioRenderTest(unittest.TestCase):
         self.assertGreater(float(np.max(np.abs(jc_stereo))), 0.02)
         self.assertTrue(bool(np.any(np.abs(jc_stereo[:, 0] - jc_stereo[:, 1]) > 1e-6)))
 
+        engine_prc = AudioEngine(48_000, channels=2)
+        osc_prc = engine_prc.SinOsc(330)
+        prcrev = engine_prc.PRCRev(t60=1.2, mix=1.0)
+        osc_prc >> prcrev >> engine_prc.Gain(0.4) >> engine_prc.dac
+        prc_stereo = engine_prc.render(9600)
+        self.assertEqual(prc_stereo.shape, (9600, 2))
+        self.assertGreater(float(np.max(np.abs(prc_stereo))), 0.02)
+        self.assertTrue(bool(np.any(np.abs(prc_stereo[:, 0] - prc_stereo[:, 1]) > 1e-6)))
+
         engine2 = AudioEngine(48_000, channels=2)
         osc2 = engine2.SinOsc(330)
         chorus = engine2.Chorus(base_delay=1500, depth=0.4, frequency=1.2, mix=1.0)
@@ -421,6 +431,10 @@ class AudioRenderTest(unittest.TestCase):
         jcrev.mix = 0.3
         self.assertAlmostEqual(jcrev.t60, 0.6)
         self.assertAlmostEqual(jcrev.mix, 0.3)
+        prcrev.t60 = 0.7
+        prcrev.mix = 0.35
+        self.assertAlmostEqual(prcrev.t60, 0.7)
+        self.assertAlmostEqual(prcrev.mix, 0.35)
         chorus.depth = 0.1
         chorus.frequency = 3.0
         chorus.mix = 0.4
@@ -432,6 +446,7 @@ class AudioRenderTest(unittest.TestCase):
         for name, factory in (
             ("NRev", lambda e: e.NRev(t60=1.0, mix=0.0)),
             ("JCRev", lambda e: e.JCRev(t60=1.0, mix=0.0)),
+            ("PRCRev", lambda e: e.PRCRev(t60=1.0, mix=0.0)),
         ):
             with self.subTest(dry=name):
                 engine3 = AudioEngine(48_000)

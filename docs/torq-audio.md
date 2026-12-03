@@ -13,7 +13,7 @@ Sample-accurate UGens on the strongly timed language. Timing API from [strongly-
 | Time | `Delay` (`.delay`, `.mix`, `.feedback`) |
 | Space | `Pan` (`pan` in `[-1, 1]`, constant-power) |
 | STK instruments | `Clarinet`, `BlowBotl`, `Plucked`, `Brass`, `Saxofony` (`noteOn` / `noteOff`, `.freq`) |
-| STK effects | `NRev` / `JCRev` (`.t60`, `.mix`), `Chorus` (`.depth`, `.frequency`, `.mix`) — mono in → stereo wet |
+| STK effects | `NRev` / `JCRev` / `PRCRev` (`.t60`, `.mix`), `Chorus` (`.depth`, `.frequency`, `.mix`) — mono in → stereo wet |
 | Level / sink | `Gain`, stereo-capable `dac`, `blackhole` |
 
 - Connect with `>>` / `.to()`
@@ -53,7 +53,7 @@ Also: `engine.BlowBotl(freq)`, `engine.Plucked(freq)`, `engine.Brass(freq)`, `en
 
 ### STK effects on the same clock
 
-`NRev`, `JCRev`, and `Chorus` are effect UGens: they take graph audio in, tick STK once per sample, and emit stereo wet (mono engines average L/R at the dac).
+`NRev`, `JCRev`, `PRCRev`, and `Chorus` are effect UGens: they take graph audio in, tick STK once per sample, and emit stereo wet (mono engines average L/R at the dac).
 
 ```python
 from torq import Clock, Time, ms, spork
@@ -90,6 +90,15 @@ room = engine.JCRev(t60=0.9, mix=0.4)
 pluck >> room >> engine.Gain(0.3) >> engine.dac
 ```
 
+Laddu’s bottle gets a smaller PRC room when the hallway should stay bright:
+
+```python
+engine = AudioEngine(48_000, channels=2)
+bottle = engine.BlowBotl(196)
+room = engine.PRCRev(t60=0.7, mix=0.3)
+bottle >> room >> engine.Gain(0.28) >> engine.dac
+```
+
 **Hard real-time** (PREEMPT_RT / dedicated audio thread priority) is a later profile. Today’s contract still holds: the native fill/play path does **not** call into Python; musical time advances only via shred wakes / `until`. Live PortAudio writes are device I/O waits, not musical sleeps.
 
 **Not used:** SuperCollider `scsynth`, pyo, or any out-of-process synth server. DaisySP is the fallback if STK were painful to vendor; STK is the chosen embed.
@@ -103,7 +112,7 @@ pluck >> room >> engine.Gain(0.3) >> engine.dac
 
 ### Pattern: wrap an STK effect
 
-1. Vendor the effect + deps (see `Effect.h`, `Delay.h` for `NRev`/`JCRev`; `Chorus` needs `DelayL` / `SineWave`).
+1. Vendor the effect + deps (see `Effect.h`, `Delay.h` for `NRev`/`JCRev`/`PRCRev`; `Chorus` needs `DelayL` / `SineWave`).
 2. Add `KIND_*`, store `stk::Effect*`, tick with mono sum-of-inputs each sample, write stereo `lastOut`.
 3. Expose mix / effect-specific params on a thin Python `UGen` subclass.
 4. Rebuild with `bash torq/native/build_audio.sh`.
