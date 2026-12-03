@@ -335,6 +335,8 @@ class AudioRenderTest(unittest.TestCase):
             ("Plucked", lambda e, f: e.Plucked(f)),
             ("Brass", lambda e, f: e.Brass(f)),
             ("Saxofony", lambda e, f: e.Saxofony(f)),
+            ("Rhodey", lambda e, f: e.Rhodey(f)),
+            ("BeeThree", lambda e, f: e.BeeThree(f)),
         ):
             with self.subTest(name=name):
                 a = render_inst(factory)
@@ -403,6 +405,38 @@ class AudioRenderTest(unittest.TestCase):
         # Plucked has no mapped CCs — call is accepted (STK base no-op)
         pluck = engine.Plucked(220)
         pluck.controlChange(4, 64)
+
+        # Rhodey FM modulator index (CC 2) changes the render deterministically
+        def render_rhodey(mod_index):
+            eng = AudioEngine(48_000)
+            rh = eng.Rhodey(261.63)
+            rh >> eng.Gain(0.35) >> eng.dac
+            clk = Clock(sample_rate=48_000)
+
+            def phrase():
+                # junnu taps the Rhodes; Laddu rolls the modulator index mid-hold.
+                rh.noteOn(0.7)
+                yield 80 * ms
+                rh.controlChange(2, mod_index)
+                yield 220 * ms
+                rh.noteOff(0.4)
+                yield 50 * ms
+
+            clk.spork(phrase())
+            return eng.render_while(clk, until=_zero() + 350 * ms)
+
+        soft = render_rhodey(10.0)
+        bright = render_rhodey(100.0)
+        bright_again = render_rhodey(100.0)
+        np.testing.assert_array_equal(bright, bright_again)
+        self.assertFalse(np.array_equal(soft, bright))
+        self.assertGreater(float(np.max(np.abs(bright))), 0.01)
+
+        # BeeThree accepts the shared FM CC map
+        organ = engine.BeeThree(196)
+        organ.noteOn(0.5)
+        organ.controlChange(4, 64)
+        organ.noteOff(0.5)
 
         # Non-instrument rejects controlChange
         osc = engine.SinOsc(440)

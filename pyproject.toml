@@ -74,6 +74,7 @@ torq = [
   "native/stk/VENDOR.md",
   "native/stk/include/*.h",
   "native/stk/src/*.cpp",
+  "native/stk/rawwaves/*.raw",
 ]
 
 # cibuildwheel defaults (workflow may override; see .github/workflows/publish.yml).
