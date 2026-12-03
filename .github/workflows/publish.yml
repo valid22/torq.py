@@ -40,7 +40,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # manylinux (ubuntu), macOS universal runners, Windows x86_64
+        # manylinux (ubuntu), macOS arm64 runners, Windows x86_64
         os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
       - uses: actions/checkout@v4
@@ -74,25 +74,38 @@ jobs:
             -DPA_USE_WASAPI=ON
           cmake --build pa-build --config Release --parallel
           cmake --install pa-build --config Release
-          echo "PORTAUDIO_INCLUDE_DIR=${PA_PREFIX}/include" >> "$GITHUB_ENV"
-          # MSVC installs import libs under lib/ or lib/Release; DLLs under bin/
+          # Windows-native paths only — never rewrite PATH with unix-style
+          # entries (that breaks cmd.exe `where` inside cibuildwheel).
+          PA_INC_WIN="$(cygpath -w "${PA_PREFIX}/include")"
           LIBDIR="${PA_PREFIX}/lib"
           if [[ -d "${PA_PREFIX}/lib/Release" ]]; then LIBDIR="${PA_PREFIX}/lib/Release"; fi
-          echo "PORTAUDIO_LIBRARY_DIR=${LIBDIR}" >> "$GITHUB_ENV"
-          echo "${PA_PREFIX}/bin" >> "$GITHUB_PATH"
-          echo "PATH=${PA_PREFIX}/bin:${PATH}" >> "$GITHUB_ENV"
+          PA_LIB_WIN="$(cygpath -w "${LIBDIR}")"
+          PA_BIN_WIN="$(cygpath -w "${PA_PREFIX}/bin")"
+          {
+            echo "PORTAUDIO_INCLUDE_DIR=${PA_INC_WIN}"
+            echo "PORTAUDIO_LIBRARY_DIR=${PA_LIB_WIN}"
+            echo "PORTAUDIO_BIN_DIR=${PA_BIN_WIN}"
+          } >> "$GITHUB_ENV"
+          # Optional host PATH for tooling; Windows path form only.
+          echo "${PA_BIN_WIN}" >> "$GITHUB_PATH"
 
       - name: Build wheels
         env:
           CIBW_BUILD: "cp310-* cp311-* cp312-* cp313-*"
           CIBW_SKIP: "*musllinux*"
+          CIBW_ARCHS_WINDOWS: AMD64
           CIBW_ENVIRONMENT: TORQ_NATIVE=1
           CIBW_ENVIRONMENT_MACOS: >-
             TORQ_NATIVE=1
             MACOSX_DEPLOYMENT_TARGET=11.0
             PORTAUDIO_INCLUDE_DIR=${{ github.workspace }}/portaudio-prefix/include
             PORTAUDIO_LIBRARY_DIR=${{ github.workspace }}/portaudio-prefix/lib
-          CIBW_ENVIRONMENT_WINDOWS: TORQ_NATIVE=1 PORTAUDIO_INCLUDE_DIR=${{ env.PORTAUDIO_INCLUDE_DIR }} PORTAUDIO_LIBRARY_DIR=${{ env.PORTAUDIO_LIBRARY_DIR }}
+            DYLD_LIBRARY_PATH=${{ github.workspace }}/portaudio-prefix/lib
+            LIBRARY_PATH=${{ github.workspace }}/portaudio-prefix/lib
+          CIBW_ENVIRONMENT_WINDOWS: >-
+            TORQ_NATIVE=1
+            PORTAUDIO_INCLUDE_DIR=${{ env.PORTAUDIO_INCLUDE_DIR }}
+            PORTAUDIO_LIBRARY_DIR=${{ env.PORTAUDIO_LIBRARY_DIR }}
           # Prefer distro PortAudio; fall back to building v19.7.0 into /usr/local.
           CIBW_BEFORE_ALL_LINUX: |
             set -eux
@@ -119,8 +132,8 @@ jobs:
             cmake --install /tmp/pa-build
             ldconfig || true
           # Build PortAudio from source with MACOSX_DEPLOYMENT_TARGET=11.0.
-          # Homebrew bottles target the runner OS (e.g. 26.0) and break delocate
-          # against cibuildwheel's default macOS 11 wheel tag.
+          # Set absolute install_name so delocate can resolve the dylib (cmake
+          # otherwise embeds @rpath/libportaudio.dylib).
           CIBW_BEFORE_ALL_MACOS: |
             set -eux
             export MACOSX_DEPLOYMENT_TARGET=11.0
@@ -131,14 +144,28 @@ jobs:
             tar -xzf /tmp/pa.tgz -C /tmp
             cmake -S /tmp/portaudio-19.7.0 -B /tmp/pa-build \
               -DCMAKE_INSTALL_PREFIX="$PA_PREFIX" \
+              -DCMAKE_INSTALL_NAME_DIR="${PA_PREFIX}/lib" \
+              -DCMAKE_BUILD_WITH_INSTALL_NAME_DIR=ON \
               -DCMAKE_OSX_DEPLOYMENT_TARGET="$MACOSX_DEPLOYMENT_TARGET" \
               -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
               -DPA_BUILD_SHARED=ON \
               -DPA_BUILD_STATIC=OFF
             cmake --build /tmp/pa-build --parallel
             cmake --install /tmp/pa-build
+            # Belt-and-suspenders: force absolute LC_ID_DYLIB for every PA dylib.
+            shopt -s nullglob
+            for dylib in "${PA_PREFIX}/lib"/libportaudio*.dylib; do
+              install_name_tool -id "$dylib" "$dylib"
+              otool -D "$dylib"
+            done
+          CIBW_REPAIR_WHEEL_COMMAND_MACOS: >-
+            DYLD_LIBRARY_PATH=${{ github.workspace }}/portaudio-prefix/lib
+            delocate-wheel --require-archs {delocate_archs} -w {dest_dir} -v {wheel}
           CIBW_BEFORE_BUILD_WINDOWS: pip install delvewheel
-          CIBW_REPAIR_WHEEL_COMMAND_WINDOWS: delvewheel repair -w {dest_dir} {wheel}
+          CIBW_REPAIR_WHEEL_COMMAND_WINDOWS: >-
+            delvewheel repair -w {dest_dir}
+            --add-path "${{ env.PORTAUDIO_BIN_DIR }}"
+            {wheel}
           CIBW_TEST_COMMAND: python -c "from torq import _vm, _audio; print('native ok', _vm, _audio)"
         run: python -m cibuildwheel --output-dir wheelhouse
 
