@@ -78,11 +78,33 @@ def _portaudio_prefix() -> Path | None:
     return None
 
 
-def _portaudio_args() -> tuple[list[str], list[str], list[str]]:
-    """Include dirs, library dirs, and libraries for PortAudio."""
+def _find_windows_portaudio_lib(lib_dirs: list[str]) -> Path | None:
+    """Locate the MSVC PortAudio ``.lib`` cmake actually installed.
+
+    PortAudio v19.7.0 on MSVC often installs ``portaudio_static_x64.lib`` (or
+    similar), not ``portaudio.lib``. Prefer static matches, then any
+    ``portaudio*.lib``.
+    """
+    found: list[Path] = []
+    for libdir in lib_dirs:
+        base = Path(libdir)
+        for folder in (base, base / "Release"):
+            if folder.is_dir():
+                found.extend(sorted(folder.glob("portaudio*.lib")))
+    if not found:
+        return None
+    for path in found:
+        if "static" in path.name.lower():
+            return path.resolve()
+    return found[0].resolve()
+
+
+def _portaudio_args() -> tuple[list[str], list[str], list[str], list[str]]:
+    """Include dirs, library dirs, libraries, and extra link args for PortAudio."""
     include_dirs: list[str] = []
     library_dirs: list[str] = []
     libraries = ["portaudio"]
+    extra_link_args: list[str] = []
 
     # Explicit include/lib env vars — normalize then resolve (no raw ``\`` in env).
     for key, bucket in (
@@ -111,28 +133,25 @@ def _portaudio_args() -> tuple[list[str], list[str], list[str]]:
             if lib.exists() and str(lib) not in library_dirs:
                 library_dirs.append(str(lib))
 
-    # Windows cibuildwheel: static PortAudio (no DLL / delvewheel dependency).
-    # Also honor PORTAUDIO_STATIC=1 for local source builds.
+    # Windows cibuildwheel / PORTAUDIO_STATIC: link the real static .lib by
+    # absolute path (cmake names vary: portaudio_static_x64.lib, …).
     use_static = _env_truthy("PORTAUDIO_STATIC") or (
         sys.platform == "win32" and bool(os.environ.get("CIBUILDWHEEL"))
     )
     if use_static and sys.platform == "win32":
-        # Prefer the static target name when present; cmake may also emit
-        # OUTPUT_NAME "portaudio" for the static lib alone.
-        static_found = False
-        for libdir in library_dirs:
-            lib_path = Path(libdir)
-            for name in ("portaudio_static.lib", "portaudio.lib"):
-                if (lib_path / name).exists() or (lib_path / "Release" / name).exists():
-                    libraries = ["portaudio_static"] if "static" in name else ["portaudio"]
-                    static_found = True
-                    break
-            if static_found:
-                break
-        # Host deps that PortAudio's Windows backends need when linked statically.
-        libraries = [*libraries, "winmm", "dsound", "ole32", "uuid"]
+        pa_lib = _find_windows_portaudio_lib(library_dirs)
+        if pa_lib is None:
+            raise FileNotFoundError(
+                "PORTAUDIO_STATIC/Windows build requires a portaudio*.lib under "
+                f"{library_dirs or ['<no library_dirs>']} (e.g. "
+                "portaudio-prefix/lib/portaudio_static_x64.lib from the Windows "
+                "PortAudio workflow step)."
+            )
+        # Absolute .lib path — no reliance on LIBPATH + short name.
+        libraries = ["winmm", "dsound", "ole32", "uuid"]
+        extra_link_args = [str(pa_lib)]
 
-    return include_dirs, library_dirs, libraries
+    return include_dirs, library_dirs, libraries, extra_link_args
 
 
 def _ext_modules() -> list[Extension]:
@@ -146,7 +165,7 @@ def _ext_modules() -> list[Extension]:
         compile_args = ["/std:c++17", "/D_USE_MATH_DEFINES"]
     else:
         compile_args = ["-std=c++17"]
-    pa_inc, pa_libdirs, pa_libs = _portaudio_args()
+    pa_inc, pa_libdirs, pa_libs, pa_link = _portaudio_args()
 
     return [
         Extension(
@@ -163,6 +182,7 @@ def _ext_modules() -> list[Extension]:
             libraries=pa_libs,
             language="c++",
             extra_compile_args=compile_args,
+            extra_link_args=pa_link,
         ),
     ]
 
