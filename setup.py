@@ -148,7 +148,17 @@ def _portaudio_args() -> tuple[list[str], list[str], list[str], list[str]]:
                 "PortAudio workflow step)."
             )
         # Absolute .lib path — no reliance on LIBPATH + short name.
-        libraries = ["winmm", "dsound", "ole32", "uuid"]
+        # Host deps for PortAudio Windows backends when linked statically:
+        # winmm (WMME), dsound (DirectSound), user32 (GetDesktopWindow in DS),
+        # advapi32 (Reg* in WDMKS if enabled), ole32/uuid (WASAPI/COM).
+        libraries = [
+            "winmm",
+            "dsound",
+            "user32",
+            "advapi32",
+            "ole32",
+            "uuid",
+        ]
         extra_link_args = [str(pa_lib)]
 
     return include_dirs, library_dirs, libraries, extra_link_args
