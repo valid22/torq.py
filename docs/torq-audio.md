@@ -1,5 +1,33 @@
 # torq.py audio (v2 + stereo/live + STK)
 
+## Use case: click track
+
+junnu needs four evenly spaced clicks so Laddu can rehearse an entrance. Same logical clock as every other shred — offline render, no wall sleep:
+
+```python
+from torq import Clock, Time, ms, second, spork
+from torq.audio import AudioEngine, write_wav
+
+engine = AudioEngine(48_000)
+osc = engine.SinOsc(1000)
+env = engine.ADSR(0.001, 0.02, 0.0, 0.02)
+osc >> env >> engine.Gain(0.45) >> engine.dac
+
+clock = Clock(sample_rate=48_000)
+
+def junnu_clicks():
+    for _ in range(4):
+        env.keyOn()
+        yield 40 * ms
+        env.keyOff()
+        yield 460 * ms          # 500 ms between click starts
+
+with clock:
+    spork(junnu_clicks)
+buf = engine.render_while(clock, until=Time(0) + 2 * second)
+write_wav("click-track.wav", buf, engine.sample_rate)
+```
+
 Sample-accurate UGens on the strongly timed language. Timing API from [strongly-timed-python.md](./strongly-timed-python.md) is unchanged. torq.py owns the sample clock; there is no scsynth/pyo (or other) audio server.
 
 ## What shipped
@@ -19,7 +47,7 @@ Sample-accurate UGens on the strongly timed language. Timing API from [strongly-
 - Connect with `>>` / `.to()`
 - Offline: `render` / `render_dur` / `render_while` — mono `(N,)` or stereo `(N, 2)`
 - Live: PortAudio blocking output via `start` / `play` / `play_while` / `stop`
-- `has_output_device()` — False when the host has no default output (this cloud VM has none)
+- `has_output_device()` — False when the host has no default output device
 
 ## STK backend / torq.py–owned clock
 
@@ -201,17 +229,12 @@ engine = AudioEngine(48_000, channels=2)
 engine.play_while(clock, until=...)
 ```
 
-**Limitation:** Cloud/agent VMs often have zero PortAudio devices — offline mono/stereo still works.
+**Limitation:** Headless hosts often have no PortAudio device — offline mono/stereo still works. Check `has_output_device()` before `start` / `play` / `play_while`.
 
 ## Build
 
 ```bash
 bash torq/native/build_audio.sh
-# equivalent:
-g++ -std=c++17 -O2 -shared -fPIC $(python3-config --includes) \
-  -Itorq/native/stk/include \
-  -o torq/_audio$(python3-config --extension-suffix) \
-  torq/native/audio.cpp torq/native/stk/src/*.cpp -lportaudio
 ```
 
-Requires `portaudio19-dev` for live. STK is vendored (no system STK package).
+Needs `g++`, `python3-dev`, and `portaudio19-dev` (for live I/O). STK is vendored (no system STK package).

@@ -1,5 +1,40 @@
 # Lab timing — stimuli, DAQ windows, protocols, sessions
 
+## Use case: multi-trial protocol
+
+junnu repeats one meow-trial three times with a fixed inter-trial interval.
+Laddu’s TTL line clears between trials; each trial keeps its own DAQ record
+on the same logical clock:
+
+```python
+from torq import Clock, ms
+from torq.lab import Protocol, Session, StubDAQ, StubDriver
+
+proto = (
+    Protocol("meow-trial")
+    .window("adc", duration=100 * ms, channels=("mic",), rate=1000, advance=False)
+    .stimulus(
+        "meow",
+        duration=20 * ms,
+        onset=25 * ms,
+        payload={"who": "Laddu", "line": "ttl0"},
+        advance=False,
+    )
+    .wait(100 * ms)
+)
+
+clock = Clock()
+driver = StubDriver(lines=("ttl0",))
+daq = StubDAQ(sample_rate=1000)
+session = Session(proto, isi=50 * ms, name="junnu-block")
+session.run(clock, trials=3, driver=driver, daq=daq)
+
+assert len(session.trials) == 3
+assert len(daq.records) == 3
+# identical schedules → identical JSON snapshot on a second run
+blob = session.to_json(sort_keys=True)
+```
+
 Scientific-instrument helpers on the same logical clock as musical shreds.
 `Stimulus`, `Window`, `Protocol`, and `Session` live in `torq.lab` (also
 re-exported from `torq`). Hardware backends implement `StimulusDriver` /

@@ -1,5 +1,43 @@
 # torq.py MIDI / DMX cues
 
+## Use case: export a phrase to MIDI
+
+junnu stamps a short MIDI phrase on the logical clock; Laddu’s DMX bump rides along for the live show but is skipped when the same schedule becomes a Standard MIDI File:
+
+```python
+from torq import Clock, ms, second, spork
+from torq.cues import CueSchedule, has_mido
+
+clock = Clock()
+cues = CueSchedule(clock)
+
+def junnu_phrase():
+    cues.program_change(0, 12)
+    cues.pitch_bend(0, 8192)     # center
+    cues.note_on(0, 60, 100)
+    yield 250 * ms
+    cues.pitch_bend(0, 9000)
+    cues.aftertouch(0, 72)
+    yield 250 * ms
+    cues.note_off(0, 60)
+    cues.cc(0, 1, 64)
+    yield 250 * ms
+    cues.dmx(1, {1: 255, 2: 128})  # lighting — omitted from SMF
+    yield second
+
+with clock:
+    spork(junnu_phrase)
+clock.run()
+
+for event in cues.events():
+    print(event.time, event.kind)
+
+if has_mido():
+    skipped = cues.save_midi("junnu.mid")  # MIDI kinds only; skipped == 1 (DMX)
+    mid, n = cues.to_midi(return_skipped=True)
+    assert n == skipped
+```
+
 Cue schedules stamp MIDI and DMX events on **torq.py’s logical clock**. Shreds call the cue API at musical `now`; `yield` / `await (~d)` advance that clock. Offline, `events()` is a deterministic list; `to_midi` / `save_midi` export stamped MIDI kinds to a Standard MIDI File when optional `mido` is installed. Live, an optional backend (stub frames, `mido`, or a composite of both) receives each stamp.
 
 Peers that talk MIDI/DMX over wall time are a different job — see [compare.md](./compare.md).
