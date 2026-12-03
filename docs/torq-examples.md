@@ -332,6 +332,14 @@ proto = (
 )
 
 session = Session(proto, isi=50 * ms, name="junnu-block")
-session.run(Clock(), trials=3, driver=StubDriver(lines=("ttl0",)), daq=StubDAQ(sample_rate=1000))
-# session.to_json() — JSON-safe offline snapshot (rational Time/Dur strings)
+session.run(
+    Clock(),
+    trials=3,
+    driver=StubDriver(lines=("ttl0",)),
+    daq=StubDAQ(sample_rate=1000),
+    shuffle=True,
+    seed=7,
+    isi_jitter=(5 * ms, 15 * ms),
+)
+# session.order / trial.planned_index / trial.isi — also in session.to_json()
 ```

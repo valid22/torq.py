@@ -104,8 +104,8 @@ Shreds may be generators (`yield dur` or `yield ~dur`) or `async def` driven by 
 | `Protocol.inject(values, *, at=None, window=None, advance=False)` | Schedule a DAQ inject edge (channel→float map or float sequence) |
 | `Protocol.plan()` | Deterministic offline `Timeline` (no hardware; includes `inject`) |
 | `Protocol.play()` / `.run(clock, arm=True)` | Spork edges on the logical clock; optional arm/disarm; plays injects into `daq` |
-| `Session(protocol, isi=…)` / `.run(clock, trials=N, arm=True)` | N sequential trials on one clock; arm once; reset stubs between trials |
-| `TrialResult` / `Session.as_dict()` / `.to_jsonable()` / `.to_json()` | JSON-safe per-trial / session snapshots (rational `Time`/`Dur` strings) |
+| `Session(protocol, isi=…)` / `.run(clock, trials=N, arm=True, shuffle=False, seed=None, isi_jitter=None)` | N sequential trials; optional deterministic shuffle + ISI jitter; arm once; reset stubs between trials |
+| `TrialResult` / `Session.as_dict()` / `.to_jsonable()` / `.to_json()` | JSON-safe snapshots (`planned_index`, effective `isi`, `order` / `seed`; rational `Time`/`Dur` strings) |
 | `Timeline` / `TimelineEvent` | Sorted edges (`window_open` → `stimulus_on` → `mark` → `inject` → `stimulus_off` → `window_close`); `.as_dict()` / `.to_json()` |
 | `dumps_timeline` / `loads_timeline` | Stdlib JSON round-trip for plan timelines (inject payload included) |
 | `StimulusDriver` / `DAQDevice` | Base hardware interfaces (no-op defaults) |
