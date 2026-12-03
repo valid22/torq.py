@@ -234,7 +234,7 @@ sim.frame(sim.dt + sim.dt / 2)  # 1 update, leftover alpha 1/2
 
 `max_steps` caps substeps per frame; leftover duration stays in the accumulator so a later `frame` can catch up. Bare `step` does not touch the accumulator or call render hooks.
 
-`reset()` returns the sim to the origin (`now` / `tick` / accumulator cleared) for a replay loop: hooks stay registered; pending shreds are dropped. `lerp(a, b)` (or `sim.lerp`) blends with the current `alpha` when `t` is omitted — handy inside `on_render`. Full guide: [torq-sim.md](./torq-sim.md).
+`reset()` returns the sim to the origin (`now` / `tick` / accumulator cleared) for a replay loop: hooks stay registered; pending shreds are dropped. Use `clear_hooks()` or `off_step` / `off_render` to drop registrations (silent no-op if a callable is missing; same shred/re-entry guards as `reset`). `lerp(a, b)` (or `sim.lerp`) blends with the current `alpha` when `t` is omitted — handy inside `on_render`. Full guide: [torq-sim.md](./torq-sim.md).
 
 ## What the Python core promises
 

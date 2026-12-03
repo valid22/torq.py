@@ -37,7 +37,7 @@ from torq.audio import AudioEngine, write_wav, has_output_device
 - Never use `time.sleep` / `asyncio.sleep` for timed waits inside shreds.
 - **Audio:** graph with `>>`, drive params from shreds, `render_while(clock, until=...)` offline or `play_while` if a device exists. STK instruments/effects (Clarinet…Saxofony, NRev, JCRev, Chorus) are torq.py UGens on the sample clock.
 - **Cues:** `CueSchedule` stamps MIDI/DMX at logical `now` (note/cc/program_change/pitch_bend/dmx); `events()` is deterministic offline; live sinks: `StubBackend` (DMX frames + note/program/bend tracking), `MidoBackend`, `CompositeBackend`.
-- **Sim:** `SimClock(dt)` fixed `step(n)` / `on_step`|`on_update`; `frame(elapsed)` accumulator drains updates then `on_render` with `alpha`; `reset()` for replay (hooks stay, shreds clear); `lerp(a, b)` uses `alpha` when `t` omitted; see `docs/torq-sim.md`.
+- **Sim:** `SimClock(dt)` fixed `step(n)` / `on_step`|`on_update`; `frame(elapsed)` accumulator drains updates then `on_render` with `alpha`; `reset()` for replay (hooks stay, shreds clear); `clear_hooks` / `off_step`|`off_update` / `off_render` drop registrations (silent no-op if missing); `lerp(a, b)` uses `alpha` when `t` omitted; see `docs/torq-sim.md`.
 - **Lab:** `Protocol.plan()` → deterministic offline `Timeline`; `.run(clock)` fires `StimulusDriver` / `DAQDevice` (stubs or hardware) on the same clock. `Session` runs N sequential trials with optional ISI; arm once; stub `reset` between trials; `as_dict()` for offline diffs.
 
 
@@ -146,6 +146,8 @@ def laddu_draw():
 sim.frame(sim.dt / 2)
 sim.frame(sim.dt + sim.dt / 2)
 sim.reset()            # replay from origin; hooks stay
+sim.off_render(laddu_draw)  # Laddu unsubscribes draw before a second scene
+sim.clear_hooks()
 ```
 
 User: “Lab stimulus inside a DAQ window.”
@@ -204,7 +206,7 @@ clock.run()
 - docs/api.md — public API
 - docs/strongly-timed-python.md — semantics
 - docs/torq-examples.md — snippets
-- docs/torq-sim.md — SimClock step / frame / reset / lerp
+- docs/torq-sim.md — SimClock step / frame / reset / clear hooks / lerp
 - docs/torq-cues.md — MIDI / DMX cue schedules
 - docs/torq-lab.md — stimuli / DAQ windows / protocols / multi-trial Session
 - docs/torq-audio.md — UGens / STK / live

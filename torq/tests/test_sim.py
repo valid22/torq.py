@@ -468,3 +468,152 @@ class SimClockTest(unittest.TestCase):
 
         with self.assertRaisesRegex(RuntimeError, "reset"):
             sim.step(1)
+
+    def test_clear_hooks_stops_update_and_render(self):
+        sim = SimClock(100 * ms)
+        log = []
+
+        @sim.on_update
+        def junnu_physics():
+            log.append(("update", sim.tick))
+
+        @sim.on_render
+        def laddu_draw():
+            log.append(("render", sim.alpha))
+
+        def wake():
+            while True:
+                log.append(("shred", sim.now))
+                yield 100 * ms
+
+        sim.spork(wake())
+        sim.frame(150 * ms)
+        self.assertEqual(
+            log,
+            [
+                ("shred", _zero()),
+                ("shred", _zero() + 100 * ms),
+                ("update", 1),
+                ("render", Fraction(1, 2)),
+            ],
+        )
+
+        sim.clear_hooks()
+        log.clear()
+        sim.frame(100 * ms)
+        # shreds still run; hooks do not (leftover acc 50ms + 100ms → one tick)
+        self.assertEqual(log, [("shred", _zero() + 200 * ms)])
+
+    def test_off_render_leaves_update_hooks(self):
+        sim = SimClock(second)
+        log = []
+
+        @sim.on_update
+        def junnu_physics():
+            log.append("u")
+
+        @sim.on_render
+        def laddu_draw():
+            log.append("r")
+
+        @sim.on_render
+        def other_draw():
+            log.append("r2")
+
+        sim.frame(sim.dt)
+        self.assertEqual(log, ["u", "r", "r2"])
+
+        # Laddu unsubscribes draw before a second scene.
+        sim.off_render(laddu_draw)
+        log.clear()
+        sim.frame(sim.dt)
+        self.assertEqual(log, ["u", "r2"])
+
+        sim.off_update(junnu_physics)
+        log.clear()
+        sim.frame(sim.dt)
+        self.assertEqual(log, ["r2"])
+
+    def test_off_step_silent_when_absent(self):
+        sim = SimClock(second)
+
+        def missing():
+            pass
+
+        # proposal: silent no-op if absent
+        self.assertIs(sim.off_step(missing), missing)
+        self.assertIs(sim.off_render(missing), missing)
+        sim.step(1)  # still fine with empty hook lists
+
+    def test_reset_preserves_hooks_clear_then_reset_empties(self):
+        sim = SimClock(100 * ms)
+        log = []
+
+        @sim.on_update
+        def junnu_physics():
+            log.append(("u", sim.tick))
+
+        @sim.on_render
+        def laddu_draw():
+            log.append(("r", sim.alpha))
+
+        sim.frame(150 * ms)
+        self.assertEqual(log, [("u", 1), ("r", Fraction(1, 2))])
+
+        sim.reset()
+        log.clear()
+        sim.frame(150 * ms)
+        self.assertEqual(log, [("u", 1), ("r", Fraction(1, 2))])
+
+        sim.clear_hooks()
+        sim.reset()
+        self.assertEqual(sim.now, Time(0))
+        self.assertEqual(sim.tick, 0)
+        self.assertEqual(sim.accumulator, Dur(0))
+        log.clear()
+        sim.frame(150 * ms)
+        self.assertEqual(log, [])
+
+    def test_clear_hooks_selective_flags(self):
+        sim = SimClock(second)
+        log = []
+        sim.on_update(lambda: log.append("u"))
+        sim.on_render(lambda: log.append("r"))
+
+        sim.clear_hooks(update=True, render=False)
+        sim.frame(sim.dt)
+        self.assertEqual(log, ["r"])
+
+        log.clear()
+        sim.on_update(lambda: log.append("u2"))
+        sim.clear_hooks(update=False, render=True)
+        sim.frame(sim.dt)
+        self.assertEqual(log, ["u2"])
+
+    def test_clear_hooks_illegal_from_shred_or_reentry(self):
+        sim = SimClock(second)
+
+        def from_shred():
+            sim.clear_hooks()
+            if False:
+                yield second
+
+        sim.spork(from_shred())
+        with self.assertRaisesRegex(TypeError, "clear hooks"):
+            sim.run()
+
+        @sim.on_update
+        def bad_clear():
+            sim.clear_hooks()
+
+        with self.assertRaisesRegex(RuntimeError, "clear hooks"):
+            sim.step(1)
+
+        sim2 = SimClock(second)
+
+        @sim2.on_render
+        def bad_off():
+            sim2.off_render(bad_off)
+
+        with self.assertRaisesRegex(RuntimeError, "unregister a render hook"):
+            sim2.frame(0 * second)

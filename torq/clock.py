@@ -313,8 +313,9 @@ class SimClock(Clock):
     bank ``elapsed``, drain as many fixed updates as fit, then fire
     ``on_render`` once with interpolation ``alpha``. ``reset()`` returns
     to the origin for replay (hooks stay; pending shreds clear).
-    ``lerp(a, b)`` blends with ``alpha`` when ``t`` is omitted. No wall
-    clock.
+    ``clear_hooks`` / ``off_step`` / ``off_render`` drop registrations
+    without building a new clock. ``lerp(a, b)`` blends with ``alpha``
+    when ``t`` is omitted. No wall clock.
 
     Hooks see the current clock via contextvars, so ``now()`` / ``spork``
     work inside them.
@@ -392,18 +393,60 @@ class SimClock(Clock):
         self._render_hooks.append(fn)
         return fn
 
+    def clear_hooks(self, *, update=True, render=True):
+        """Drop registered update and/or render hooks.
+
+        ``reset()`` keeps hooks for replay; call this when a scene no longer
+        needs them. Defaults clear both lists. Illegal from a shred or while
+        ``step`` / ``frame`` / ``run`` is driving the clock (same family as
+        ``reset``).
+        """
+        self._guard_hook_mutation("clear hooks on")
+        if update:
+            self._hooks.clear()
+        if render:
+            self._render_hooks.clear()
+
+    def off_step(self, fn):
+        """Unregister one fixed-update hook. Silent no-op if ``fn`` is absent."""
+        self._guard_hook_mutation("unregister a step hook on")
+        try:
+            self._hooks.remove(fn)
+        except ValueError:
+            pass
+        return fn
+
+    def off_update(self, fn):
+        """Alias for ``off_step`` — unregister one fixed-update hook."""
+        return self.off_step(fn)
+
+    def off_render(self, fn):
+        """Unregister one render hook. Silent no-op if ``fn`` is absent."""
+        self._guard_hook_mutation("unregister a render hook on")
+        try:
+            self._render_hooks.remove(fn)
+        except ValueError:
+            pass
+        return fn
+
+    def _guard_hook_mutation(self, action):
+        if getattr(self._tls, "shred", None) is not None:
+            raise TypeError(f"cannot {action} the sim clock from a shred")
+        if self._stepping or self._driving:
+            raise RuntimeError(
+                f"cannot {action} the sim clock while stepping or driving"
+            )
+
     def reset(self):
         """Return this sim to the origin for a replay loop.
 
         Sets ``now`` to ``Time(0)``, ``tick`` to 0, and clears the frame
         accumulator (so ``alpha`` is 0). Pending shreds are dropped the same
         way a fresh clock starts empty. Registered ``on_step`` /
-        ``on_update`` / ``on_render`` hooks stay registered.
+        ``on_update`` / ``on_render`` hooks stay registered — use
+        ``clear_hooks`` / ``off_step`` / ``off_render`` to drop them.
         """
-        if getattr(self._tls, "shred", None) is not None:
-            raise TypeError("cannot reset the sim clock from a shred")
-        if self._stepping or self._driving:
-            raise RuntimeError("cannot reset the sim clock while stepping or driving")
+        self._guard_hook_mutation("reset")
         self._now = Time(0)
         self._tick = 0
         self._acc = Dur(0)
