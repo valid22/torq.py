@@ -617,3 +617,183 @@ class SimClockTest(unittest.TestCase):
 
         with self.assertRaisesRegex(RuntimeError, "unregister a render hook"):
             sim2.frame(0 * second)
+
+    def test_pause_freezes_step_and_frame(self):
+        sim = SimClock(100 * ms)
+        log = []
+
+        def junnu_chase():
+            while True:
+                log.append(("chase", sim.now, sim.tick))
+                yield 100 * ms
+
+        @sim.on_update
+        def junnu_physics():
+            log.append(("update", sim.tick))
+
+        @sim.on_render
+        def laddu_draw():
+            log.append(("render", sim.alpha, sim.accumulator))
+
+        sim.spork(junnu_chase())
+        self.assertEqual(sim.frame(150 * ms), 1)
+        self.assertEqual(sim.tick, 1)
+        self.assertEqual(sim.accumulator, 50 * ms)
+        self.assertEqual(sim.alpha, Fraction(1, 2))
+        before = (sim.now, sim.tick, sim.accumulator, sim.alpha, list(log))
+
+        # junnu freezes the chase while Laddu inspects alpha.
+        sim.pause()
+        self.assertTrue(sim.paused)
+        self.assertEqual(sim.frame(200 * ms), 0)
+        self.assertEqual(sim.step(5), 0)
+        self.assertEqual(sim.run_ticks(3), 0)
+        self.assertEqual(
+            (sim.now, sim.tick, sim.accumulator, sim.alpha, log),
+            before,
+        )
+        self.assertEqual(before[3], Fraction(1, 2))
+
+        sim.resume()
+        self.assertFalse(sim.paused)
+        self.assertEqual(sim.frame(50 * ms), 1)
+        self.assertEqual(sim.tick, 2)
+        self.assertEqual(sim.now, _zero() + 200 * ms)
+        self.assertEqual(sim.accumulator, Dur(0))
+        self.assertIn(("update", 2), log)
+        self.assertIn(("render", Fraction(0), Dur(0)), log)
+
+    def test_paused_property_setter(self):
+        sim = SimClock(second)
+        sim.paused = True
+        self.assertEqual(sim.step(2), 0)
+        self.assertEqual(sim.tick, 0)
+        sim.paused = False
+        self.assertEqual(sim.step(1), 1)
+        self.assertEqual(sim.tick, 1)
+        with self.assertRaisesRegex(TypeError, "paused"):
+            sim.paused = 1
+
+    def test_timescale_scales_frame_not_step(self):
+        sim = SimClock(100 * ms)
+        updates = []
+        sim.on_update(lambda: updates.append(sim.tick))
+
+        sim.timescale = 2.0
+        # wall/logical elapsed of one dt → two fixed ticks
+        self.assertEqual(sim.frame(100 * ms), 2)
+        self.assertEqual(sim.tick, 2)
+        self.assertEqual(sim.accumulator, Dur(0))
+        self.assertEqual(updates, [1, 2])
+
+        updates.clear()
+        sim.timescale = 0.5
+        # 200 ms * 0.5 → one tick
+        self.assertEqual(sim.frame(200 * ms), 1)
+        self.assertEqual(sim.tick, 3)
+        self.assertEqual(updates, [3])
+
+        # step ignores timescale
+        sim.timescale = 4.0
+        self.assertEqual(sim.step(1), 1)
+        self.assertEqual(sim.tick, 4)
+
+    def test_timescale_zero_freezes_frame_only(self):
+        sim = SimClock(second)
+        log = []
+        sim.on_update(lambda: log.append("u"))
+        sim.on_render(lambda: log.append("r"))
+
+        sim.timescale = 0
+        snap = (sim.now, sim.tick, sim.accumulator)
+        self.assertEqual(sim.frame(5 * second), 0)
+        self.assertEqual((sim.now, sim.tick, sim.accumulator), snap)
+        self.assertEqual(log, [])
+
+        # step still advances when timescale is 0
+        self.assertEqual(sim.step(1), 1)
+        self.assertEqual(sim.tick, 1)
+        self.assertEqual(log, ["u"])
+
+    def test_paused_wins_over_timescale(self):
+        sim = SimClock(100 * ms)
+        sim.timescale = 2.0
+        sim.pause()
+        self.assertEqual(sim.frame(100 * ms), 0)
+        self.assertEqual(sim.step(1), 0)
+        self.assertEqual(sim.tick, 0)
+        self.assertEqual(sim.accumulator, Dur(0))
+
+    def test_reset_preserves_pause_and_timescale(self):
+        sim = SimClock(100 * ms)
+        sim.timescale = 2.0
+        sim.frame(100 * ms)
+        self.assertEqual(sim.tick, 2)
+        sim.pause()
+        sim.reset()
+        self.assertEqual(sim.tick, 0)
+        self.assertEqual(sim.now, Time(0))
+        self.assertTrue(sim.paused)
+        self.assertEqual(sim.timescale, 2.0)
+        self.assertEqual(sim.frame(100 * ms), 0)
+        sim.resume()
+        self.assertEqual(sim.frame(100 * ms), 2)
+
+    def test_illegal_timescale(self):
+        sim = SimClock(second)
+        with self.assertRaisesRegex(TypeError, "timescale"):
+            sim.timescale = True
+        with self.assertRaisesRegex(TypeError, "timescale"):
+            sim.timescale = "fast"
+        with self.assertRaisesRegex(ValueError, "non-negative"):
+            sim.timescale = -1
+
+    def test_pause_timescale_illegal_from_shred_or_reentry(self):
+        sim = SimClock(second)
+
+        def from_shred():
+            sim.pause()
+            if False:
+                yield second
+
+        sim.spork(from_shred())
+        with self.assertRaisesRegex(TypeError, "pause"):
+            sim.run()
+
+        sim2 = SimClock(second)
+
+        def from_shred_ts():
+            sim2.timescale = 2.0
+            if False:
+                yield second
+
+        sim2.spork(from_shred_ts())
+        with self.assertRaisesRegex(TypeError, "set timescale"):
+            sim2.run()
+
+        sim3 = SimClock(second)
+
+        @sim3.on_update
+        def bad_pause():
+            sim3.pause()
+
+        with self.assertRaisesRegex(RuntimeError, "pause"):
+            sim3.step(1)
+
+        sim4 = SimClock(second)
+
+        @sim4.on_render
+        def bad_ts():
+            sim4.timescale = 0.5
+
+        with self.assertRaisesRegex(RuntimeError, "set timescale"):
+            sim4.frame(0 * second)
+
+        sim5 = SimClock(second)
+
+        @sim5.on_update
+        def bad_resume():
+            sim5.resume()
+
+        with self.assertRaisesRegex(RuntimeError, "resume"):
+            sim5.step(1)

@@ -1,4 +1,4 @@
-# Sim ticks — fixed `dt`, frames, reset, clear hooks, lerp
+# Sim ticks — fixed `dt`, frames, pause, timescale, reset, clear hooks, lerp
 
 `SimClock` is Torque’s fixed-timestep clock for games and animation-style
 loops on the same logical timeline as shreds. No wall sleep: `step` and
@@ -16,12 +16,14 @@ from torq import SimClock, Dur, Time, second, ms, spork, now, lerp
 | --- | --- |
 | `SimClock(dt)` | Fixed positive `Dur` timestep |
 | `step(n)` / `run_ticks(n)` | Advance `n` fixed ticks (shreds, then update hooks) |
-| `frame(elapsed)` | Accumulator: drain updates, then one render with `alpha` |
+| `frame(elapsed)` | Accumulator: bank `elapsed * timescale`, drain updates, then one render with `alpha` |
+| `pause()` / `resume()` / `paused` | Freeze `step` / `frame` / `run_ticks` as no-ops |
+| `timescale` | Scale `frame` only (default `1.0`, `>= 0`); `step` ignores it |
 | `on_step` / `on_update` | Fixed-update hooks (aliases; registration order) |
 | `on_render` | Once per `frame` after updates (not on bare `step`) |
 | `clear_hooks` / `off_step` / `off_render` | Drop all or one hook; silent no-op if missing |
 | `accumulator` / `alpha` | Leftover `Dur` and blend factor in `[0, 1)` |
-| `reset()` | Back to origin for a replay loop; hooks stay, shreds clear |
+| `reset()` | Back to origin for a replay loop; hooks stay, shreds clear; pause/timescale unchanged |
 | `lerp(a, b, t=None)` | `a + (b - a) * t`; omit `t` to use current `alpha` |
 
 At each fixed boundary: shreds due at that `now` run first (creation order),
@@ -80,14 +82,48 @@ sim.frame(sim.dt + sim.dt / 2)  # 1 update, leftover alpha 1/2
 
 `frame(elapsed)`:
 
-1. Add non-negative `elapsed` to the accumulator.
-2. While `accumulator >= dt` (and under optional `max_steps`): one fixed tick,
+1. If `paused` or `timescale == 0`: no-op (`now` / tick / accumulator
+   unchanged; hooks skipped).
+2. Add non-negative `elapsed * timescale` to the accumulator.
+3. While `accumulator >= dt` (and under optional `max_steps`): one fixed tick,
    subtract `dt`.
-3. Fire `on_render` once with leftover `alpha = accumulator / dt`.
+4. Fire `on_render` once with leftover `alpha = accumulator / dt`.
 
 `max_steps` caps substeps per frame; leftover duration stays in the
 accumulator so a later `frame` can catch up. Bare `step` does not touch the
-accumulator or call render hooks.
+accumulator or call render hooks, and ignores `timescale`.
+
+## `pause` / `timescale` — freeze or scale advancement
+
+junnu freezes the chase while Laddu inspects `alpha`. While paused,
+`step` / `frame` / `run_ticks` leave `now`, tick, accumulator, and hooks
+unchanged (return `0`). `resume()` (or `paused = False`) restores normal
+advancement. `paused` wins over `timescale`.
+
+`timescale` (float, default `1.0`, must be `>= 0`) scales only `frame`:
+`frame(elapsed)` banks `elapsed * timescale`. `timescale = 2.0` doubles
+ticks per wall/logical elapsed; `timescale = 0` freezes `frame` like pause
+while `step` still advances. Same shred / re-entry guards as `reset`.
+
+```python
+sim = SimClock(second / 60)
+
+@sim.on_update
+def junnu_physics():
+    pass
+
+@sim.on_render
+def laddu_draw():
+    blend = sim.alpha
+
+sim.frame(sim.dt)          # one update
+sim.pause()                # junnu freezes the chase
+sim.frame(sim.dt)          # no-op; Laddu still sees the frozen alpha
+sim.step(3)                # also no-op while paused
+sim.resume()
+sim.timescale = 2.0
+sim.frame(sim.dt)          # two fixed ticks
+```
 
 ## `reset` — replay without a new clock
 

@@ -38,7 +38,7 @@ from torq.audio import AudioEngine, write_wav, has_output_device
 - Never use `time.sleep` / `asyncio.sleep` for timed waits inside shreds.
 - **Audio:** graph with `>>`, drive params from shreds, `render_while(clock, until=...)` offline or `play_while` if a device exists. STK instruments/effects (Clarinet…Saxofony, NRev, JCRev, PRCRev, Chorus) are torq.py UGens on the sample clock.
 - **Cues:** `CueSchedule` stamps MIDI/DMX at logical `now` (note/cc/program_change/pitch_bend/aftertouch/dmx; `channel_pressure` aliases aftertouch); `events()` is deterministic offline; `to_midi`/`save_midi` export SMF when optional `mido` is installed (DMX skipped; default 480 TPB / 500000 µs/beat); live sinks: `StubBackend` (DMX frames + note/program/bend/aftertouch tracking), `MidoBackend`, `CompositeBackend`.
-- **Sim:** `SimClock(dt)` fixed `step(n)` / `on_step`|`on_update`; `frame(elapsed)` accumulator drains updates then `on_render` with `alpha`; `reset()` for replay (hooks stay, shreds clear); `clear_hooks` / `off_step`|`off_update` / `off_render` drop registrations (silent no-op if missing); `lerp(a, b)` uses `alpha` when `t` omitted; see `docs/torq-sim.md`.
+- **Sim:** `SimClock(dt)` fixed `step(n)` / `on_step`|`on_update`; `frame(elapsed)` banks `elapsed * timescale`, drains updates then `on_render` with `alpha`; `pause`/`resume`/`paused` freeze `step`/`frame`/`run_ticks`; `timescale` (`>= 0`, default `1.0`) scales `frame` only (`0` freezes `frame`; `paused` wins); `reset()` for replay (hooks stay, shreds clear; pause/timescale unchanged); `clear_hooks` / `off_step`|`off_update` / `off_render` drop registrations (silent no-op if missing); `lerp(a, b)` uses `alpha` when `t` omitted; see `docs/torq-sim.md`.
 - **Lab:** `Protocol.plan()` → deterministic offline `Timeline`; `.run(clock)` fires `StimulusDriver` / `DAQDevice` (stubs or hardware) on the same clock. `Session` runs N sequential trials with optional ISI; arm once; stub `reset` between trials. JSON-safe export: `Timeline.as_dict` / `dumps_timeline` / `loads_timeline`; `Session.to_jsonable()` / `.to_json()` (rational `Time`/`Dur` strings; non-JSON payloads raise `TypeError`).
 
 
@@ -148,6 +148,10 @@ def laddu_draw():
 
 sim.frame(sim.dt / 2)
 sim.frame(sim.dt + sim.dt / 2)
+sim.pause()            # junnu freezes the chase; Laddu inspects alpha
+sim.frame(sim.dt)      # no-op while paused
+sim.resume()
+sim.timescale = 2.0    # frame banks elapsed * 2
 sim.reset()            # replay from origin; hooks stay
 sim.off_render(laddu_draw)  # Laddu unsubscribes draw before a second scene
 sim.clear_hooks()
@@ -210,7 +214,7 @@ clock.run()
 - docs/api.md — public API
 - docs/strongly-timed-python.md — semantics
 - docs/torq-examples.md — snippets
-- docs/torq-sim.md — SimClock step / frame / reset / clear hooks / lerp
+- docs/torq-sim.md — SimClock step / frame / pause / timescale / reset / clear hooks / lerp
 - docs/torq-cues.md — MIDI / DMX cue schedules
 - docs/torq-lab.md — stimuli / DAQ windows / protocols / multi-trial Session
 - docs/torq-audio.md — UGens / STK / live
