@@ -18,6 +18,7 @@ def junnu_phrase():
     yield 250 * ms
     cues.pitch_bend(0, 9000)
     cues.aftertouch(0, 72)
+    cues.poly_aftertouch(0, 60, 88)  # junnu presses that single key
     yield 250 * ms
     cues.note_off(0, 60)
     cues.cc(0, 1, 64)
@@ -66,6 +67,7 @@ def junnu_phrase():
     yield 250 * ms
     cues.pitch_bend(0, 9000)     # slight bend up while held
     cues.aftertouch(0, 72)       # channel pressure 0–127 (alias: channel_pressure)
+    cues.poly_aftertouch(0, 60, 88)  # per-note pressure 0–127 (alias: polyphonic_aftertouch)
     yield 250 * ms
     cues.note_off(0, 60)
     cues.cc(0, 1, 64)            # mod wheel
@@ -78,7 +80,7 @@ clock.run()
 
 for event in cues.events():
     print(event.time, event.kind)
-# deterministic: program+bend+note_on @ 0, bend+aftertouch @ 0.25s, note_off+cc @ 0.5s, dmx @ 0.75s
+# deterministic: program+bend+note_on @ 0, bend+aftertouch+poly_aftertouch @ 0.25s, note_off+cc @ 0.5s, dmx @ 0.75s
 ```
 
 `CueEvent` fields depend on kind:
@@ -90,6 +92,7 @@ for event in cues.events():
 | `program_change` | `channel`, `value` (program 0–127) |
 | `pitch_bend` | `channel`, `value` (0–16383; center **8192**) |
 | `aftertouch` | `channel`, `value` (channel pressure 0–127; alias API `channel_pressure`) |
+| `poly_aftertouch` | `channel`, `note`, `value` (per-note pressure 0–127; alias API `polyphonic_aftertouch`) |
 | `dmx` | `universe`, `channels` (sorted `(address, value)` pairs) |
 
 `events()` sorts by logical time, then insertion index. Two shreds at the same wake stamp in creation order (junnu before Laddu if junnu was sporked first).
@@ -104,7 +107,7 @@ Tick policy (fixed tempo, documented defaults):
 ticks = round(seconds * ticks_per_beat * 1_000_000 / tempo)
 ```
 
-Defaults: `ticks_per_beat=480`, `tempo=500_000` µs/beat (120 BPM). `type=0` (one track) or `type=1` (tempo track + one MIDI track). Pitch bend uses the same absolute→signed mapping as `MidoBackend` (center 8192 → mido `pitch=0`). Channel aftertouch maps to mido `aftertouch`. Without `mido`, `to_midi` / `save_midi` raise a clear `ImportError` (same spirit as `MidoBackend`); check `has_mido()` first if you want to gate.
+Defaults: `ticks_per_beat=480`, `tempo=500_000` µs/beat (120 BPM). `type=0` (one track) or `type=1` (tempo track + one MIDI track). Pitch bend uses the same absolute→signed mapping as `MidoBackend` (center 8192 → mido `pitch=0`). Channel aftertouch maps to mido `aftertouch`; poly aftertouch maps to mido `polytouch`. Without `mido`, `to_midi` / `save_midi` raise a clear `ImportError` (same spirit as `MidoBackend`); check `has_mido()` first if you want to gate.
 
 ```python
 if has_mido():
@@ -126,6 +129,7 @@ assert stub.sent[0] == ("program_change", 0, 12)
 assert stub.last_program(0) == 12
 assert stub.last_bend(0) == 9000
 assert stub.last_aftertouch(0) == 72
+assert stub.last_poly_aftertouch(0, 60) == 88
 stub.dmx(1, {1: 255})
 stub.dmx(1, {3: 40})
 assert stub.level(1, 1) == 255 and stub.level(1, 3) == 40
@@ -133,7 +137,7 @@ assert len(stub.frame(1)) == 512
 stub.blackout(1)   # zeros the universe frame
 ```
 
-`active_notes()` is the set of `(channel, note)` still held after `note_on` (velocity 0 or `note_off` / CC 123 clears them). `last_program(ch)` / `last_bend(ch)` / `last_aftertouch(ch)` remember the most recent program, bend, or channel pressure for that channel (`None` if never set).
+`active_notes()` is the set of `(channel, note)` still held after `note_on` (velocity 0 or `note_off` / CC 123 clears them). `last_program(ch)` / `last_bend(ch)` / `last_aftertouch(ch)` remember the most recent program, bend, or channel pressure for that channel (`None` if never set). `last_poly_aftertouch(ch, note)` remembers the most recent per-note pressure for that key.
 
 Swap backends later with `cues.backend = StubBackend()`.
 

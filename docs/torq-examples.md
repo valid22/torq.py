@@ -184,6 +184,7 @@ def junnu_phrase():
     yield 250 * ms
     cues.pitch_bend(0, 9000)
     cues.aftertouch(0, 72)  # channel pressure (alias: channel_pressure)
+    cues.poly_aftertouch(0, 60, 88)  # per-note (alias: polyphonic_aftertouch)
     yield 250 * ms
     cues.note_off(0, 60)
     cues.cc(0, 1, 64)

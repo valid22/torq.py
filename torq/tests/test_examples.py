@@ -65,6 +65,7 @@ class ExamplesTest(unittest.TestCase):
                 ("note_on", _zero()),
                 ("pitch_bend", _zero() + 250 * ms),
                 ("aftertouch", _zero() + 250 * ms),
+                ("poly_aftertouch", _zero() + 250 * ms),
                 ("note_off", _zero() + 500 * ms),
                 ("cc", _zero() + 500 * ms),
                 ("dmx", _zero() + 750 * ms),
@@ -75,10 +76,13 @@ class ExamplesTest(unittest.TestCase):
         from torq.cues import has_mido
 
         events, mid, skipped = run_cue_midi_export(Clock())
-        self.assertEqual(len(events), 8)
+        self.assertEqual(len(events), 9)
         self.assertEqual(events[-1].kind, "dmx")
         self.assertEqual(events[4].kind, "aftertouch")
         self.assertEqual(events[4].value, 72)
+        self.assertEqual(events[5].kind, "poly_aftertouch")
+        self.assertEqual(events[5].note, 60)
+        self.assertEqual(events[5].value, 88)
         if not has_mido():
             self.assertIsNone(mid)
             self.assertIsNone(skipped)
@@ -93,6 +97,7 @@ class ExamplesTest(unittest.TestCase):
                 "note_on",
                 "pitchwheel",
                 "aftertouch",
+                "polytouch",
                 "note_off",
                 "control_change",
             ],
