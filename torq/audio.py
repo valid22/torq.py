@@ -264,6 +264,17 @@ class _StkInstrument(UGen):
     def note_off(self, amplitude: float = 0.5) -> None:
         self.noteOff(amplitude)
 
+    def controlChange(self, number: int, value) -> None:
+        """STK ``controlChange``; ``value`` is in ``[0, 128]`` (STK-normalized)."""
+        if isinstance(number, bool) or not isinstance(number, int):
+            raise TypeError("controlChange number must be an int")
+        self.engine._raw.control_change(
+            self.id, number, _as_float(value, "controlChange value")
+        )
+
+    def control_change(self, number: int, value) -> None:
+        self.controlChange(number, value)
+
 
 class Clarinet(_StkInstrument):
     def __init__(self, engine: "AudioEngine", freq: float = 220.0):

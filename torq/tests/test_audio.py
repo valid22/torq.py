@@ -353,6 +353,62 @@ class AudioRenderTest(unittest.TestCase):
         buf = engine.render(2400)
         self.assertGreater(float(np.max(np.abs(buf))), 0.05)
 
+    def test_stk_control_change(self):
+        def render_bottle(mid_noise=None):
+            engine = AudioEngine(48_000)
+            bottle = engine.BlowBotl(196)
+            bottle >> engine.Gain(0.3) >> engine.dac
+            clock = Clock(sample_rate=48_000)
+
+            def phrase():
+                # Laddu breathes the bottle; junnu holds pitch while CC shapes noise.
+                bottle.noteOn(0.65)
+                yield 100 * ms
+                if mid_noise is not None:
+                    bottle.controlChange(4, mid_noise)
+                yield 200 * ms
+                bottle.noteOff(0.4)
+                yield 50 * ms
+
+            clock.spork(phrase())
+            return engine.render_while(clock, until=_zero() + 350 * ms)
+
+        quiet = render_bottle(mid_noise=8.0)
+        noisy = render_bottle(mid_noise=100.0)
+        again = render_bottle(mid_noise=100.0)
+        self.assertEqual(noisy.shape, (16800,))
+        np.testing.assert_array_equal(noisy, again)
+        self.assertFalse(np.array_equal(quiet, noisy))
+        self.assertGreater(float(np.max(np.abs(noisy))), 0.01)
+
+        # Camel + snake aliases on Clarinet reed stiffness
+        engine = AudioEngine(48_000)
+        clar = engine.Clarinet(220)
+        clar >> engine.Gain(0.2) >> engine.dac
+        clar.noteOn(0.5)
+        clar.controlChange(2, 64)
+        clar.control_change(2, 32.0)
+        clar.noteOff(0.5)
+
+        # Value / type guards
+        with self.assertRaises(ValueError):
+            clar.controlChange(2, -1.0)
+        with self.assertRaises(ValueError):
+            clar.control_change(4, 128.5)
+        with self.assertRaises(TypeError):
+            clar.controlChange(True, 64)
+        with self.assertRaises(TypeError):
+            clar.controlChange(2.5, 64)
+
+        # Plucked has no mapped CCs — call is accepted (STK base no-op)
+        pluck = engine.Plucked(220)
+        pluck.controlChange(4, 64)
+
+        # Non-instrument rejects controlChange
+        osc = engine.SinOsc(440)
+        with self.assertRaises(TypeError):
+            engine._raw.control_change(osc.id, 1, 64)
+
     def test_stk_nrev_and_chorus(self):
         def render_fx(factory, stereo=False):
             channels = 2 if stereo else 1

@@ -12,7 +12,7 @@ Sample-accurate UGens on the strongly timed language. Timing API from [strongly-
 | Filter | `LPF`, `HPF` |
 | Time | `Delay` (`.delay`, `.mix`, `.feedback`) |
 | Space | `Pan` (`pan` in `[-1, 1]`, constant-power) |
-| STK instruments | `Clarinet`, `BlowBotl`, `Plucked`, `Brass`, `Saxofony` (`noteOn` / `noteOff`, `.freq`) |
+| STK instruments | `Clarinet`, `BlowBotl`, `Plucked`, `Brass`, `Saxofony` (`noteOn` / `noteOff`, `.freq`, `controlChange` / `control_change`) |
 | STK effects | `NRev` / `JCRev` / `PRCRev` (`.t60`, `.mix`), `Chorus` (`.depth`, `.frequency`, `.mix`) — mono in → stereo wet |
 | Level / sink | `Gain`, stereo-capable `dac`, `blackhole` |
 
@@ -23,7 +23,7 @@ Sample-accurate UGens on the strongly timed language. Timing API from [strongly-
 
 ## STK backend / torq.py–owned clock
 
-Vendored STK (subset under `torq/native/stk/`) is **embedded** in `torq._audio`. Each STK `Instrmnt` is a torq.py source UGen: on every sample of the graph, the node calls `instrument->tick()`. Shreds change `.freq` / `noteOn` / `noteOff` on logical time between render/play blocks — same as first-party UGens.
+Vendored STK (subset under `torq/native/stk/`) is **embedded** in `torq._audio`. Each STK `Instrmnt` is a torq.py source UGen: on every sample of the graph, the node calls `instrument->tick()`. Shreds change `.freq` / `noteOn` / `noteOff` / `controlChange` on logical time between render/play blocks — same as first-party UGens.
 
 ```python
 from torq import Clock, Time, ms, spork
@@ -50,6 +50,61 @@ write_wav("clarinet.wav", buf, engine.sample_rate)
 ```
 
 Also: `engine.BlowBotl(freq)`, `engine.Plucked(freq)`, `engine.Brass(freq)`, `engine.Saxofony(freq)`.
+
+### STK `controlChange`
+
+`controlChange(number, value)` (alias `control_change`) forwards to STK `Instrmnt::controlChange`. Values follow STK’s normalized **0–128** range (`ValueError` outside). Unknown CC numbers are ignored by STK (no exception). `Plucked` has no mapped controls — the call is accepted and is a no-op.
+
+| Instrument | CC | Meaning |
+| --- | --- | --- |
+| Clarinet | 2 | Reed stiffness |
+| Clarinet | 4 | Noise gain |
+| Clarinet | 11 | Vibrato frequency |
+| Clarinet | 1 | Vibrato gain |
+| Clarinet | 128 | Breath pressure |
+| BlowBotl | 4 | Noise gain |
+| BlowBotl | 11 | Vibrato frequency |
+| BlowBotl | 1 | Vibrato gain |
+| BlowBotl | 128 | Volume |
+| Brass | 2 | Lip tension |
+| Brass | 4 | Slide length |
+| Brass | 11 | Vibrato frequency |
+| Brass | 1 | Vibrato gain |
+| Brass | 128 | Volume |
+| Saxofony | 2 | Reed stiffness |
+| Saxofony | 26 | Reed aperture |
+| Saxofony | 4 | Noise gain |
+| Saxofony | 11 | Blow position |
+| Saxofony | 29 | Vibrato frequency |
+| Saxofony | 1 | Vibrato gain |
+| Saxofony | 128 | Breath pressure |
+| Plucked | — | no mapped CCs (no-op) |
+
+Laddu breathes the bottle while junnu holds the pitch:
+
+```python
+from torq import Clock, Time, ms, spork
+from torq.audio import AudioEngine
+
+engine = AudioEngine(48_000)
+bottle = engine.BlowBotl(196)
+bottle >> engine.Gain(0.28) >> engine.dac
+clock = Clock(sample_rate=48_000)
+
+def bottle_breath():
+    bottle.noteOn(0.6)
+    yield 120 * ms
+    bottle.controlChange(4, 90)   # noise up mid-note
+    yield 180 * ms
+    bottle.control_change(1, 40)  # vibrato gain
+    yield 100 * ms
+    bottle.noteOff(0.4)
+    yield 80 * ms
+
+with clock:
+    spork(bottle_breath)
+buf = engine.render_while(clock, until=Time(0) + 480 * ms)
+```
 
 ### STK effects on the same clock
 
@@ -107,7 +162,7 @@ bottle >> room >> engine.Gain(0.28) >> engine.dac
 
 1. Copy the instrument’s `.h` / `.cpp` and transitive deps into `torq/native/stk/` (headers already include the common bases used by Clarinet/BlowBotl/Plucked/Brass/Saxofony).
 2. Add a `KIND_*`, construct `new stk::ThatInstr(...)` in `make_stk_instrument`, tick in `pull`.
-3. Expose a thin Python class subclassing `_StkInstrument` with `>>`, `.freq`, `noteOn`/`noteOff`.
+3. Expose a thin Python class subclassing `_StkInstrument` with `>>`, `.freq`, `noteOn`/`noteOff`, and `controlChange` when the STK model maps CCs.
 4. Rebuild with `bash torq/native/build_audio.sh`.
 
 ### Pattern: wrap an STK effect

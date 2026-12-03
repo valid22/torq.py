@@ -179,7 +179,7 @@ Requires built `torq._audio` (`bash torq/native/build_audio.sh`).
 - `SqrOsc.width`; `Gain.gain`; `Pan.pan`
 - `ADSR.keyOn` / `keyOff` (and snake_case aliases)
 - `Delay.delay`, `.mix`, `.feedback`
-- STK instruments: `noteOn(amp=0.5)` / `noteOff(amp=0.5)`
+- STK instruments: `noteOn(amp=0.5)` / `noteOff(amp=0.5)`; `controlChange(number, value)` / `control_change` (`value` in `[0, 128]`; see [torq-audio.md](./torq-audio.md) for per-instrument CC maps)
 - `NRev.t60`, `.mix`; `JCRev.t60`, `.mix`; `PRCRev.t60`, `.mix`; `Chorus.depth`, `.frequency`, `.mix`
 
 Sources (oscs, Noise, STK instruments) do not accept audio inputs. STK effects (`NRev`, `JCRev`, `PRCRev`, `Chorus`) do.
