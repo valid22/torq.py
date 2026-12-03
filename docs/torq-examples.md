@@ -265,6 +265,9 @@ def laddu_draw():
 with sim:
     sim.frame(sim.dt / 2)
 sim.reset()           # now/tick/accumulator cleared; hooks remain
+# Laddu unsubscribes draw before a second scene.
+sim.off_render(laddu_draw)
+sim.clear_hooks()     # drop any remaining update/render hooks
 ```
 
 Full guide: [torq-sim.md](./torq-sim.md).

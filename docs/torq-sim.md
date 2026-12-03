@@ -1,4 +1,4 @@
-# Sim ticks — fixed `dt`, frames, reset, lerp
+# Sim ticks — fixed `dt`, frames, reset, clear hooks, lerp
 
 `SimClock` is Torque’s fixed-timestep clock for games and animation-style
 loops on the same logical timeline as shreds. No wall sleep: `step` and
@@ -19,6 +19,7 @@ from torq import SimClock, Dur, Time, second, ms, spork, now, lerp
 | `frame(elapsed)` | Accumulator: drain updates, then one render with `alpha` |
 | `on_step` / `on_update` | Fixed-update hooks (aliases; registration order) |
 | `on_render` | Once per `frame` after updates (not on bare `step`) |
+| `clear_hooks` / `off_step` / `off_render` | Drop all or one hook; silent no-op if missing |
 | `accumulator` / `alpha` | Leftover `Dur` and blend factor in `[0, 1)` |
 | `reset()` | Back to origin for a replay loop; hooks stay, shreds clear |
 | `lerp(a, b, t=None)` | `a + (b - a) * t`; omit `t` to use current `alpha` |
@@ -115,6 +116,36 @@ sim.frame(sim.dt + sim.dt / 2)   # same cadence → same trace shape
 
 Cannot reset from inside a shred, or while `step` / `frame` / `run` is
 already driving the clock.
+
+## `clear_hooks` / `off_*` — drop registrations
+
+`reset()` keeps hooks so a replay loop can reuse them. When a scene is done,
+drop them without constructing a new `SimClock`:
+
+- `clear_hooks(*, update=True, render=True)` — clear update and/or render lists.
+- `off_step(fn)` / `off_update(fn)` — remove one fixed-update callable.
+- `off_render(fn)` — remove one render callable.
+
+Missing callables are a silent no-op (same guard family as `reset`: illegal
+from a shred or while `step` / `frame` / `run` is driving).
+
+```python
+sim = SimClock(second / 60)
+
+@sim.on_update
+def junnu_physics():
+    pass
+
+@sim.on_render
+def laddu_draw():
+    pass
+
+sim.frame(sim.dt)
+# Laddu unsubscribes draw before a second scene.
+sim.off_render(laddu_draw)
+sim.clear_hooks()          # drop whatever remains
+sim.reset()                # clean origin + empty hook lists
+```
 
 ## `lerp` — blend with `alpha`
 
