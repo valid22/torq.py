@@ -52,22 +52,53 @@ jobs:
       - name: Install cibuildwheel
         run: python -m pip install -U pip cibuildwheel
 
+      # cibuildwheel's CIBW_BEFORE_ALL_WINDOWS runs under cmd.exe, so bash-isms
+      # like `set -eux` fail immediately. Build static PortAudio here in Git Bash
+      # into ./portaudio-prefix; setup.py discovers it via Path (no backslash env).
+      - name: Build static PortAudio (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          PA_PREFIX="$(pwd)/portaudio-prefix"
+          rm -rf "$PA_PREFIX" pa-build portaudio-19.7.0 pa.tgz
+          mkdir -p "$PA_PREFIX"
+          curl -fsSL -o pa.tgz \
+            https://github.com/PortAudio/portaudio/archive/refs/tags/v19.7.0.tar.gz
+          tar -xzf pa.tgz
+          # v19.7.0 still declares cmake_minimum_required(2.8); modern CMake
+          # needs CMAKE_POLICY_VERSION_MINIMUM to configure it.
+          cmake -S portaudio-19.7.0 -B pa-build \
+            -DCMAKE_INSTALL_PREFIX="$PA_PREFIX" \
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+            -DPA_BUILD_SHARED=OFF \
+            -DPA_BUILD_STATIC=ON \
+            -DPA_USE_WMME=ON \
+            -DPA_USE_DS=ON \
+            -DPA_USE_WASAPI=ON
+          cmake --build pa-build --config Release --parallel
+          cmake --install pa-build --config Release
+          test -f "${PA_PREFIX}/include/portaudio.h"
+          ls -la "${PA_PREFIX}/include"
+          ls -la "${PA_PREFIX}/lib" || true
+          ls -la "${PA_PREFIX}/lib/Release" || true
+          # Do NOT rewrite PATH / GITHUB_ENV with unix-style entries.
+
       - name: Build wheels
         env:
           CIBW_BUILD: "cp310-* cp311-* cp312-* cp313-*"
           CIBW_SKIP: "*musllinux*"
           CIBW_ARCHS_WINDOWS: AMD64
           CIBW_ENVIRONMENT: TORQ_NATIVE=1
-          # macOS: only forward-slash-safe literals via github.workspace join
-          # (workspace is POSIX on macOS runners).
+          # macOS: relative forward-slash prefix only (no backslash env paths).
           CIBW_ENVIRONMENT_MACOS: >-
             TORQ_NATIVE=1
             MACOSX_DEPLOYMENT_TARGET=11.0
             PORTAUDIO_PREFIX=portaudio-prefix
             DYLD_LIBRARY_PATH=portaudio-prefix/lib
             LIBRARY_PATH=portaudio-prefix/lib
-          # Windows: NEVER put backslash paths in CIBW_ENVIRONMENT — cibuildwheel
-          # / YAML escape-eat `\` (saw -ID:atorq.pytorq.pyportaudio-prefixinclude).
+          # Windows: NEVER put backslash paths in CIBW_ENVIRONMENT — escapes
+          # mangle them (saw -ID:atorq.pytorq.pyportaudio-prefixinclude).
           # setup.py discovers ./portaudio-prefix via Path; static link needs no DLL.
           CIBW_ENVIRONMENT_WINDOWS: TORQ_NATIVE=1 PORTAUDIO_STATIC=1 PORTAUDIO_PREFIX=portaudio-prefix
           # Prefer distro PortAudio; fall back to building v19.7.0 into /usr/local.
@@ -121,31 +152,9 @@ jobs:
               otool -D "$dylib"
             done
             test -f "${PA_PREFIX}/include/portaudio.h"
-          # Windows: build static PortAudio into ./portaudio-prefix (project-relative).
-          # setup.py finds it via Path — no GITHUB_ENV / backslash CIBW_ENVIRONMENT.
-          CIBW_BEFORE_ALL_WINDOWS: |
-            set -eux
-            PA_PREFIX="$(pwd)/portaudio-prefix"
-            rm -rf "$PA_PREFIX" pa-build portaudio-19.7.0 pa.tgz
-            mkdir -p "$PA_PREFIX"
-            curl -fsSL -o pa.tgz \
-              https://github.com/PortAudio/portaudio/archive/refs/tags/v19.7.0.tar.gz
-            tar -xzf pa.tgz
-            cmake -S portaudio-19.7.0 -B pa-build \
-              -DCMAKE_INSTALL_PREFIX="$PA_PREFIX" \
-              -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
-              -DPA_BUILD_SHARED=OFF \
-              -DPA_BUILD_STATIC=ON \
-              -DPA_USE_WMME=ON \
-              -DPA_USE_DS=ON \
-              -DPA_USE_WASAPI=ON
-            cmake --build pa-build --config Release --parallel
-            cmake --install pa-build --config Release
-            test -f "${PA_PREFIX}/include/portaudio.h"
-            # Show what we installed so link failures are diagnosable.
-            ls -la "${PA_PREFIX}/include" || true
-            ls -la "${PA_PREFIX}/lib" || true
-            ls -la "${PA_PREFIX}/lib/Release" || true
+          # Windows BEFORE_ALL runs under cmd.exe — no bash. PortAudio is built in
+          # the "Build static PortAudio (Windows)" step above. Only verify here.
+          CIBW_BEFORE_ALL_WINDOWS: 'if not exist portaudio-prefix\include\portaudio.h (echo portaudio-prefix missing & exit /b 1)'
           CIBW_REPAIR_WHEEL_COMMAND_MACOS: >-
             DYLD_LIBRARY_PATH=portaudio-prefix/lib
             delocate-wheel --require-archs {delocate_archs} -w {dest_dir} -v {wheel}
