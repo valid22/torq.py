@@ -6,6 +6,7 @@ from fractions import Fraction
 from torq import Clock, Dur, SimClock, Time, ms, second
 from torq.examples import (
     demo_wake_time,
+    run_cue_midi_export,
     run_cue_phrase,
     run_lab_protocol,
     run_lab_session,
@@ -66,6 +67,30 @@ class ExamplesTest(unittest.TestCase):
                 ("note_off", _zero() + 500 * ms),
                 ("cc", _zero() + 500 * ms),
                 ("dmx", _zero() + 750 * ms),
+            ],
+        )
+
+    def test_cue_midi_export_example(self):
+        from torq.cues import has_mido
+
+        events, mid, skipped = run_cue_midi_export(Clock())
+        self.assertEqual(len(events), 7)
+        self.assertEqual(events[-1].kind, "dmx")
+        if not has_mido():
+            self.assertIsNone(mid)
+            self.assertIsNone(skipped)
+            return
+        self.assertEqual(skipped, 1)
+        kinds = [m.type for m in mid.tracks[0] if not m.is_meta]
+        self.assertEqual(
+            kinds,
+            [
+                "program_change",
+                "pitchwheel",
+                "note_on",
+                "pitchwheel",
+                "note_off",
+                "control_change",
             ],
         )
 

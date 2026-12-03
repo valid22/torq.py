@@ -2,9 +2,10 @@
 
 Shreds stamp cues at logical ``now`` via ``yield`` / ``await (~d)``. Offline,
 ``CueSchedule.events()`` returns a deterministic list ordered by time then
-insertion. Live, an optional backend (``StubBackend``, ``MidoBackend`` when
-``mido`` is installed, or ``CompositeBackend``) receives each cue as it is
-stamped.
+insertion. ``CueSchedule.to_midi`` / ``save_midi`` export stamped MIDI kinds
+to a Standard MIDI File when optional ``mido`` is installed (DMX is skipped).
+Live, an optional backend (``StubBackend``, ``MidoBackend`` when ``mido`` is
+installed, or ``CompositeBackend``) receives each cue as it is stamped.
 
 This module does not sleep on the wall clock and does not advance the
 scheduler; it only records (and optionally dispatches) at the current
@@ -13,6 +14,7 @@ logical time.
 
 from __future__ import annotations
 
+import warnings
 from fractions import Fraction
 from typing import Mapping, Optional, Sequence, Union
 
@@ -21,8 +23,91 @@ from torq.types import Time
 
 _NUMBER = (int, float, Fraction)
 _DMX_CHANNELS = 512
+_MIDI_KINDS = frozenset(
+    {"note_on", "note_off", "cc", "program_change", "pitch_bend"}
+)
+# Default SMF mapping: 480 TPB at 500_000 µs/beat (= 120 BPM).
+_DEFAULT_TICKS_PER_BEAT = 480
+_DEFAULT_TEMPO_US = 500_000
 
 ChannelMap = Union[Mapping[int, int], Sequence[tuple[int, int]]]
+
+
+def _require_mido():
+    """Import ``mido`` or raise a clear ``ImportError`` (same spirit as ``MidoBackend``)."""
+    try:
+        import mido
+    except ImportError as exc:
+        raise ImportError(
+            "mido is not installed. Install the optional dependency:\n"
+            "  pip install mido\n"
+            "Or: pip install 'torqpy[midi]'\n"
+            "Offline CueSchedule.events() works without mido; "
+            "to_midi / save_midi require it."
+        ) from exc
+    return mido
+
+
+def _seconds_to_ticks(
+    seconds: Fraction, *, ticks_per_beat: int, tempo: int
+) -> int:
+    """Map logical seconds → absolute SMF ticks under a fixed tempo.
+
+    ``ticks = round(seconds * ticks_per_beat * 1_000_000 / tempo)`` where
+    ``tempo`` is microseconds per quarter note (SMF set_tempo).
+    """
+    if ticks_per_beat < 1:
+        raise ValueError("ticks_per_beat must be >= 1")
+    if tempo < 1:
+        raise ValueError("tempo must be >= 1 (microseconds per quarter note)")
+    absolute = Fraction(seconds) * ticks_per_beat * 1_000_000 / tempo
+    return int(round(absolute))
+
+
+def _cue_to_mido_message(mido, event: "CueEvent"):
+    """Build an absolute-time-free ``mido.Message`` for a MIDI cue kind."""
+    kind = event.kind
+    if kind == "note_on":
+        return mido.Message(
+            "note_on",
+            channel=event.channel,
+            note=event.note,
+            velocity=event.velocity,
+            time=0,
+        )
+    if kind == "note_off":
+        return mido.Message(
+            "note_off",
+            channel=event.channel,
+            note=event.note,
+            velocity=event.velocity,
+            time=0,
+        )
+    if kind == "cc":
+        return mido.Message(
+            "control_change",
+            channel=event.channel,
+            control=event.controller,
+            value=event.value,
+            time=0,
+        )
+    if kind == "program_change":
+        return mido.Message(
+            "program_change",
+            channel=event.channel,
+            program=event.value,
+            time=0,
+        )
+    if kind == "pitch_bend":
+        # CueSchedule stores absolute 0–16383 (center 8192);
+        # mido pitchwheel is signed −8192…8191 with center 0.
+        return mido.Message(
+            "pitchwheel",
+            channel=event.channel,
+            pitch=event.value - 8192,
+            time=0,
+        )
+    raise ValueError(f"not a MIDI cue kind: {kind!r}")
 
 
 def _as_int(value, what: str, *, lo: int, hi: int) -> int:
@@ -617,6 +702,125 @@ class CueSchedule:
     def events(self) -> list[CueEvent]:
         """Deterministic offline list: time ascending, then insertion index."""
         return sorted(self._events, key=lambda e: (e.time.seconds, e.index))
+
+    def to_midi(
+        self,
+        *,
+        ticks_per_beat: int = _DEFAULT_TICKS_PER_BEAT,
+        tempo: int = _DEFAULT_TEMPO_US,
+        type: int = 0,
+        warn_skipped: bool = False,
+        return_skipped: bool = False,
+    ):
+        """Build a Standard MIDI File from stamped MIDI cues (requires ``mido``).
+
+        Maps ``note_on`` / ``note_off`` / ``cc`` / ``program_change`` /
+        ``pitch_bend`` to ``mido`` messages. Absolute tick times come from
+        logical ``Time`` seconds under a fixed tempo::
+
+            ticks = round(seconds * ticks_per_beat * 1_000_000 / tempo)
+
+        Defaults are ``ticks_per_beat=480`` and ``tempo=500_000`` µs/beat
+        (120 BPM). ``type`` is ``0`` (one track) or ``1`` (tempo track +
+        one MIDI track).
+
+        **DMX is omitted** from the file (lighting is not SMF). When
+        ``warn_skipped`` is true, a ``UserWarning`` reports how many DMX
+        events were skipped. Pass ``return_skipped=True`` to get
+        ``(MidiFile, skipped_dmx_count)`` instead of just the file.
+
+        Raises ``ImportError`` when ``mido`` is not installed (same spirit
+        as ``MidoBackend`` / ``has_mido()``).
+        """
+        mido = _require_mido()
+        if type not in (0, 1):
+            raise ValueError("SMF type must be 0 or 1")
+        ticks_per_beat = _as_int(
+            ticks_per_beat, "ticks_per_beat", lo=1, hi=2_147_483_647
+        )
+        tempo = _as_int(tempo, "tempo", lo=1, hi=16_777_215)
+
+        midi_msgs: list[tuple[int, int, object]] = []
+        skipped_dmx = 0
+        for event in self.events():
+            if event.kind == "dmx":
+                skipped_dmx += 1
+                continue
+            if event.kind not in _MIDI_KINDS:
+                raise ValueError(f"unsupported cue kind for SMF export: {event.kind!r}")
+            abs_tick = _seconds_to_ticks(
+                event.time.seconds,
+                ticks_per_beat=ticks_per_beat,
+                tempo=tempo,
+            )
+            msg = _cue_to_mido_message(mido, event)
+            # Stable order at equal ticks: insertion index (events() already sorts).
+            midi_msgs.append((abs_tick, event.index, msg))
+
+        if warn_skipped and skipped_dmx:
+            warnings.warn(
+                f"CueSchedule.to_midi skipped {skipped_dmx} DMX event(s); "
+                "SMF export is MIDI-only",
+                UserWarning,
+                stacklevel=2,
+            )
+
+        mid = mido.MidiFile(type=type, ticks_per_beat=ticks_per_beat)
+        tempo_msg = mido.MetaMessage("set_tempo", tempo=tempo, time=0)
+
+        def _fill_track(track, messages_with_ticks: list[tuple[int, object]], *, with_tempo: bool):
+            last_tick = 0
+            if with_tempo:
+                track.append(tempo_msg.copy())
+            for abs_tick, msg in messages_with_ticks:
+                delta = abs_tick - last_tick
+                if delta < 0:
+                    delta = 0
+                out = msg.copy()
+                out.time = delta
+                track.append(out)
+                last_tick = abs_tick
+
+        ordered = [(t, m) for t, _i, m in midi_msgs]
+        if type == 0:
+            track = mido.MidiTrack()
+            mid.tracks.append(track)
+            _fill_track(track, ordered, with_tempo=True)
+        else:
+            tempo_track = mido.MidiTrack()
+            tempo_track.append(tempo_msg.copy())
+            mid.tracks.append(tempo_track)
+            music = mido.MidiTrack()
+            mid.tracks.append(music)
+            _fill_track(music, ordered, with_tempo=False)
+
+        if return_skipped:
+            return mid, skipped_dmx
+        return mid
+
+    def save_midi(
+        self,
+        path,
+        *,
+        ticks_per_beat: int = _DEFAULT_TICKS_PER_BEAT,
+        tempo: int = _DEFAULT_TEMPO_US,
+        type: int = 0,
+        warn_skipped: bool = False,
+    ):
+        """Write stamped MIDI cues to an SMF at ``path`` (requires ``mido``).
+
+        Same tick/tempo policy and DMX-skip behavior as :meth:`to_midi`.
+        Returns the number of DMX events omitted from the file.
+        """
+        mid, skipped = self.to_midi(
+            ticks_per_beat=ticks_per_beat,
+            tempo=tempo,
+            type=type,
+            warn_skipped=warn_skipped,
+            return_skipped=True,
+        )
+        mid.save(path)
+        return skipped
 
     def clear(self) -> None:
         self._events.clear()

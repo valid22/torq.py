@@ -333,6 +333,174 @@ class CueScheduleTest(unittest.TestCase):
         self.assertEqual(a, b)
         self.assertNotEqual(a, c)
 
+    def test_to_midi_requires_mido(self):
+        cues = CueSchedule(Clock())
+        cues.note_on(0, 60)
+        # Always exercise the guard (even when mido is installed in the env).
+        with mock.patch(
+            "torq.cues._require_mido",
+            side_effect=ImportError(
+                "mido is not installed. Install the optional dependency:\n"
+                "  pip install mido\n"
+            ),
+        ):
+            with self.assertRaises(ImportError) as ctx:
+                cues.to_midi()
+        self.assertIn("mido is not installed", str(ctx.exception))
+        if not has_mido():
+            with self.assertRaises(ImportError) as ctx2:
+                cues.save_midi("/tmp/torq-should-not-write.mid")
+            self.assertIn("mido is not installed", str(ctx2.exception))
+
+    def test_to_midi_export_round_trip_kinds_and_ticks(self):
+        if not has_mido():
+            self.skipTest("mido not installed")
+        import io
+
+        import mido
+
+        clock = Clock()
+        cues = CueSchedule(clock)
+
+        def junnu_exports():
+            cues.program_change(0, 12)
+            cues.pitch_bend(0, 8192)
+            cues.note_on(0, 60, 100)
+            yield 250 * ms
+            cues.pitch_bend(0, 9000)
+            yield 250 * ms
+            cues.note_off(0, 60)
+            cues.cc(0, 1, 64)
+            yield 250 * ms
+            cues.dmx(1, {1: 255, 2: 128})  # omitted from SMF
+            yield second
+
+        clock.spork(junnu_exports())
+        clock.run()
+
+        ticks_per_beat = 480
+        tempo = 500_000
+        mid, skipped = cues.to_midi(
+            ticks_per_beat=ticks_per_beat,
+            tempo=tempo,
+            type=0,
+            return_skipped=True,
+        )
+        self.assertEqual(skipped, 1)
+        self.assertEqual(mid.type, 0)
+        self.assertEqual(mid.ticks_per_beat, ticks_per_beat)
+
+        # Collect channel messages with absolute ticks (skip meta).
+        abs_tick = 0
+        got = []
+        for msg in mid.tracks[0]:
+            abs_tick += msg.time
+            if msg.is_meta:
+                if msg.type == "set_tempo":
+                    self.assertEqual(msg.tempo, tempo)
+                continue
+            got.append((abs_tick, msg))
+
+        def sec_to_ticks(seconds):
+            # Same policy as CueSchedule.to_midi.
+            return int(round(seconds * ticks_per_beat * 1_000_000 / tempo))
+
+        expected = [
+            (sec_to_ticks(_zero().seconds), "program_change", {"program": 12}),
+            (sec_to_ticks(_zero().seconds), "pitchwheel", {"pitch": 0}),
+            (sec_to_ticks(_zero().seconds), "note_on", {"note": 60, "velocity": 100}),
+            (
+                sec_to_ticks((_zero() + 250 * ms).seconds),
+                "pitchwheel",
+                {"pitch": 9000 - 8192},
+            ),
+            (
+                sec_to_ticks((_zero() + 500 * ms).seconds),
+                "note_off",
+                {"note": 60, "velocity": 0},
+            ),
+            (
+                sec_to_ticks((_zero() + 500 * ms).seconds),
+                "control_change",
+                {"control": 1, "value": 64},
+            ),
+        ]
+        self.assertEqual(len(got), len(expected))
+        for (tick, msg), (exp_tick, exp_type, fields) in zip(got, expected):
+            self.assertEqual(tick, exp_tick)
+            self.assertEqual(msg.type, exp_type)
+            for key, val in fields.items():
+                self.assertEqual(getattr(msg, key), val)
+
+        # Deterministic bytes across two builds; save_midi skips the same DMX.
+        buf_a = io.BytesIO()
+        mid.save(file=buf_a)
+        mid_b, skipped_b = cues.to_midi(return_skipped=True)
+        self.assertEqual(skipped_b, 1)
+        buf_b = io.BytesIO()
+        mid_b.save(file=buf_b)
+        self.assertEqual(buf_a.getvalue(), buf_b.getvalue())
+
+        # Round-trip reload preserves kinds/order/times within tick quantization.
+        buf_a.seek(0)
+        reloaded = mido.MidiFile(file=buf_a)
+        abs_tick = 0
+        reloaded_msgs = []
+        for msg in reloaded.tracks[0]:
+            abs_tick += msg.time
+            if not msg.is_meta:
+                reloaded_msgs.append((abs_tick, msg.type))
+        self.assertEqual(
+            reloaded_msgs,
+            [(t, typ) for t, typ, _ in expected],
+        )
+
+    def test_save_midi_skips_dmx_only_and_type1(self):
+        if not has_mido():
+            self.skipTest("mido not installed")
+        import os
+        import tempfile
+
+        clock = Clock()
+        cues = CueSchedule(clock)
+
+        def laddu_lights_only():
+            cues.dmx(0, {1: 10})
+            yield 100 * ms
+            cues.dmx(0, {1: 0})
+
+        clock.spork(laddu_lights_only())
+        clock.run()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "dmx-only.mid")
+            with self.assertWarns(UserWarning):
+                skipped = cues.save_midi(path, type=1, warn_skipped=True)
+            self.assertEqual(skipped, 2)
+            self.assertTrue(os.path.isfile(path))
+            import mido
+
+            mid = mido.MidiFile(path)
+            self.assertEqual(mid.type, 1)
+            channel = [
+                msg
+                for track in mid.tracks
+                for msg in track
+                if not msg.is_meta
+            ]
+            self.assertEqual(channel, [])
+
+        # Mixed schedule: MIDI kept, DMX count returned, no crash.
+        clock2 = Clock()
+        mixed = CueSchedule(clock2)
+        mixed.note_on(0, 48, 80)
+        mixed.dmx(2, {5: 255})
+        mixed.note_off(0, 48)
+        mid, skipped = mixed.to_midi(return_skipped=True)
+        self.assertEqual(skipped, 1)
+        kinds = [m.type for m in mid.tracks[0] if not m.is_meta]
+        self.assertEqual(kinds, ["note_on", "note_off"])
+
 
 if __name__ == "__main__":
     unittest.main()

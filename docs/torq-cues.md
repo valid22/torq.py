@@ -1,6 +1,6 @@
 # torq.py MIDI / DMX cues
 
-Cue schedules stamp MIDI and DMX events on **torq.py’s logical clock**. Shreds call the cue API at musical `now`; `yield` / `await (~d)` advance that clock. Offline, `events()` is a deterministic list. Live, an optional backend (stub frames, `mido`, or a composite of both) receives each stamp.
+Cue schedules stamp MIDI and DMX events on **torq.py’s logical clock**. Shreds call the cue API at musical `now`; `yield` / `await (~d)` advance that clock. Offline, `events()` is a deterministic list; `to_midi` / `save_midi` export stamped MIDI kinds to a Standard MIDI File when optional `mido` is installed. Live, an optional backend (stub frames, `mido`, or a composite of both) receives each stamp.
 
 Peers that talk MIDI/DMX over wall time are a different job — see [compare.md](./compare.md).
 
@@ -54,6 +54,26 @@ for event in cues.events():
 
 `events()` sorts by logical time, then insertion index. Two shreds at the same wake stamp in creation order (junnu before Laddu if junnu was sporked first).
 
+## Offline SMF / MidiFile export
+
+When `mido` is installed (`pip install mido` or `pip install 'torqpy[midi]'`), junnu’s phrase becomes a Standard MIDI File. **DMX is skipped** (lighting is not SMF); `save_midi` returns the skipped count, and `warn_skipped=True` emits a `UserWarning`.
+
+Tick policy (fixed tempo, documented defaults):
+
+```text
+ticks = round(seconds * ticks_per_beat * 1_000_000 / tempo)
+```
+
+Defaults: `ticks_per_beat=480`, `tempo=500_000` µs/beat (120 BPM). `type=0` (one track) or `type=1` (tempo track + one MIDI track). Pitch bend uses the same absolute→signed mapping as `MidoBackend` (center 8192 → mido `pitch=0`). Without `mido`, `to_midi` / `save_midi` raise a clear `ImportError` (same spirit as `MidoBackend`); check `has_mido()` first if you want to gate.
+
+```python
+if has_mido():
+    mid = cues.to_midi()                 # mido.MidiFile (MIDI kinds only)
+    skipped = cues.save_midi("junnu.mid")  # DMX count omitted from the file
+    mid, n = cues.to_midi(return_skipped=True)
+    assert n == skipped
+```
+
 ## Live stub (MIDI + DMX frames)
 
 Dry-run without hardware. `StubBackend` logs every dispatch, tracks held notes, and merges DMX into per-universe 512-slot frames (partial updates keep prior levels — junnu bumps channel 1, Laddu later overwrites channel 3, channel 1 stays lit):
@@ -78,7 +98,7 @@ Swap backends later with `cues.backend = StubBackend()`.
 
 ## Optional `mido`
 
-When `mido` is installed (`pip install mido`, plus a mido I/O backend such as `python-rtmidi` for real ports), `has_mido()` is true and `MidoBackend` opens a MIDI output. DMX is not sent through MIDI ports (no-op — pair with `StubBackend` via `CompositeBackend`). Offline lists still work with no `mido`.
+When `mido` is installed (`pip install mido` / `torqpy[midi]`, plus a mido I/O backend such as `python-rtmidi` for real ports), `has_mido()` is true: `MidoBackend` opens a MIDI output, and `to_midi` / `save_midi` build SMF. DMX is not sent through MIDI ports (no-op — pair with `StubBackend` via `CompositeBackend`) and is omitted from SMF export. Offline `events()` still works with no `mido`.
 
 ```python
 if has_mido():

@@ -38,7 +38,8 @@ dependencies = []
 
 [project.optional-dependencies]
 # numpy helps some demo / analysis workflows; core package stays pure-stdlib.
-# mido enables CueSchedule live MIDI via MidoBackend (offline cues need nothing).
+# mido enables CueSchedule live MIDI (MidoBackend) and SMF export (to_midi/save_midi).
+# Offline CueSchedule.events() needs nothing; export/live raise ImportError without mido.
 dev = ["numpy", "build", "pytest"]
 midi = ["mido"]
 
