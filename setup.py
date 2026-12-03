@@ -139,7 +139,13 @@ def _ext_modules() -> list[Extension]:
     if not _want_native():
         return []
 
-    compile_args = ["/std:c++17"] if sys.platform == "win32" else ["-std=c++17"]
+    if sys.platform == "win32":
+        # MSVC hides POSIX math constants (M_PI, M_SQRT1_2, …) unless
+        # _USE_MATH_DEFINES is set before <cmath>/<math.h>. STK's BiQuad.h
+        # uses M_SQRT1_2; cover all translation units the same way.
+        compile_args = ["/std:c++17", "/D_USE_MATH_DEFINES"]
+    else:
+        compile_args = ["-std=c++17"]
     pa_inc, pa_libdirs, pa_libs = _portaudio_args()
 
     return [
