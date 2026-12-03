@@ -193,6 +193,8 @@ def junnu_phrase():
 clock.spork(junnu_phrase())
 clock.run()
 events = cues.events()
+# Optional SMF (needs mido); Laddu’s DMX bump is skipped in the file:
+# if has_mido(): cues.save_midi("junnu.mid")
 ```
 
 Live dry-run keeps DMX universe frames; optional `mido` pairs via `CompositeBackend`:

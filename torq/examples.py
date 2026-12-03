@@ -149,6 +149,38 @@ def run_cue_phrase(clock):
     return cues.events()
 
 
+def run_cue_midi_export(clock):
+    """Stamp junnu’s MIDI phrase and return ``(events, MidiFile_or_None, skipped_dmx)``.
+
+    When ``mido`` is missing, returns ``(events, None, None)`` so callers can
+    still assert the offline list. DMX in the phrase is counted as skipped.
+    """
+    from torq.cues import CueSchedule, has_mido
+
+    cues = CueSchedule(clock)
+
+    def junnu_phrase():
+        cues.program_change(0, 12)
+        cues.pitch_bend(0, 8192)
+        cues.note_on(0, 60, 100)
+        yield 250 * ms
+        cues.pitch_bend(0, 9000)
+        yield 250 * ms
+        cues.note_off(0, 60)
+        cues.cc(0, 1, 64)
+        yield 250 * ms
+        cues.dmx(1, {1: 255, 2: 128})  # Laddu’s lights — omitted from SMF
+        yield second
+
+    clock.spork(junnu_phrase())
+    clock.run()
+    events = cues.events()
+    if not has_mido():
+        return events, None, None
+    mid, skipped = cues.to_midi(return_skipped=True)
+    return events, mid, skipped
+
+
 def run_sim_ticks(sim):
     """Fixed-timestep shred + ``on_step`` hook (expects a ``SimClock``)."""
     log = []
