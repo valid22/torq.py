@@ -158,7 +158,7 @@ Requires built `torq._audio` (`bash torq/native/build_audio.sh`).
 | --- | --- |
 | `.dac`, `.blackhole` | Sinks |
 | `.sample_rate`, `.channels`, `.now_samples` | Engine state |
-| Factories | `SinOsc`, `TriOsc`, `SawOsc`, `SqrOsc`, `Noise`, `Gain`, `ADSR`, `LPF`, `HPF`, `Delay`, `Pan`, `Clarinet`, `BlowBotl`, `Plucked`, `Brass`, `Saxofony`, `NRev`, `JCRev`, `Chorus` |
+| Factories | `SinOsc`, `TriOsc`, `SawOsc`, `SqrOsc`, `Noise`, `Gain`, `ADSR`, `LPF`, `HPF`, `Delay`, `Pan`, `Clarinet`, `BlowBotl`, `Plucked`, `Brass`, `Saxofony`, `NRev`, `JCRev`, `PRCRev`, `Chorus` |
 | `.connect(src, dst)` | Same as `src >> dst` |
 | `.render(n)` / `.render_dur(dur)` | Offline buffers — mono `(N,)` or stereo `(N, 2)` |
 | `.render_while(clock, until=Time)` | Interleave shreds + offline render |
@@ -174,9 +174,9 @@ Requires built `torq._audio` (`bash torq/native/build_audio.sh`).
 - `ADSR.keyOn` / `keyOff` (and snake_case aliases)
 - `Delay.delay`, `.mix`, `.feedback`
 - STK instruments: `noteOn(amp=0.5)` / `noteOff(amp=0.5)`
-- `NRev.t60`, `.mix`; `JCRev.t60`, `.mix`; `Chorus.depth`, `.frequency`, `.mix`
+- `NRev.t60`, `.mix`; `JCRev.t60`, `.mix`; `PRCRev.t60`, `.mix`; `Chorus.depth`, `.frequency`, `.mix`
 
-Sources (oscs, Noise, STK instruments) do not accept audio inputs. STK effects (`NRev`, `JCRev`, `Chorus`) do.
+Sources (oscs, Noise, STK instruments) do not accept audio inputs. STK effects (`NRev`, `JCRev`, `PRCRev`, `Chorus`) do.
 
 ### Helpers
 
