@@ -62,8 +62,11 @@ jobs:
           curl -fsSL -o pa.tgz \
             https://github.com/PortAudio/portaudio/archive/refs/tags/v19.7.0.tar.gz
           tar -xzf pa.tgz
+          # v19.7.0 still declares cmake_minimum_required(2.8); modern CMake
+          # needs CMAKE_POLICY_VERSION_MINIMUM to configure it.
           cmake -S portaudio-19.7.0 -B pa-build \
             -DCMAKE_INSTALL_PREFIX="$PA_PREFIX" \
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
             -DPA_BUILD_SHARED=ON \
             -DPA_BUILD_STATIC=OFF \
             -DPA_USE_WMME=ON \
@@ -82,8 +85,13 @@ jobs:
       - name: Build wheels
         env:
           CIBW_BUILD: "cp310-* cp311-* cp312-* cp313-*"
-          CIBW_SKIP: "pp* *musllinux*"
+          CIBW_SKIP: "*musllinux*"
           CIBW_ENVIRONMENT: TORQ_NATIVE=1
+          CIBW_ENVIRONMENT_MACOS: >-
+            TORQ_NATIVE=1
+            MACOSX_DEPLOYMENT_TARGET=11.0
+            PORTAUDIO_INCLUDE_DIR=${{ github.workspace }}/portaudio-prefix/include
+            PORTAUDIO_LIBRARY_DIR=${{ github.workspace }}/portaudio-prefix/lib
           CIBW_ENVIRONMENT_WINDOWS: TORQ_NATIVE=1 PORTAUDIO_INCLUDE_DIR=${{ env.PORTAUDIO_INCLUDE_DIR }} PORTAUDIO_LIBRARY_DIR=${{ env.PORTAUDIO_LIBRARY_DIR }}
           # Prefer distro PortAudio; fall back to building v19.7.0 into /usr/local.
           CIBW_BEFORE_ALL_LINUX: |
@@ -105,11 +113,30 @@ jobs:
               https://github.com/PortAudio/portaudio/archive/refs/tags/v19.7.0.tar.gz
             tar -xzf /tmp/pa.tgz -C /tmp
             cmake -S /tmp/portaudio-19.7.0 -B /tmp/pa-build -DCMAKE_INSTALL_PREFIX=/usr/local \
+              -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
               -DPA_BUILD_SHARED=ON -DPA_BUILD_STATIC=OFF
             cmake --build /tmp/pa-build --parallel
             cmake --install /tmp/pa-build
             ldconfig || true
-          CIBW_BEFORE_ALL_MACOS: brew install portaudio
+          # Build PortAudio from source with MACOSX_DEPLOYMENT_TARGET=11.0.
+          # Homebrew bottles target the runner OS (e.g. 26.0) and break delocate
+          # against cibuildwheel's default macOS 11 wheel tag.
+          CIBW_BEFORE_ALL_MACOS: |
+            set -eux
+            export MACOSX_DEPLOYMENT_TARGET=11.0
+            PA_PREFIX="${GITHUB_WORKSPACE}/portaudio-prefix"
+            mkdir -p "$PA_PREFIX"
+            curl -fsSL -o /tmp/pa.tgz \
+              https://github.com/PortAudio/portaudio/archive/refs/tags/v19.7.0.tar.gz
+            tar -xzf /tmp/pa.tgz -C /tmp
+            cmake -S /tmp/portaudio-19.7.0 -B /tmp/pa-build \
+              -DCMAKE_INSTALL_PREFIX="$PA_PREFIX" \
+              -DCMAKE_OSX_DEPLOYMENT_TARGET="$MACOSX_DEPLOYMENT_TARGET" \
+              -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+              -DPA_BUILD_SHARED=ON \
+              -DPA_BUILD_STATIC=OFF
+            cmake --build /tmp/pa-build --parallel
+            cmake --install /tmp/pa-build
           CIBW_BEFORE_BUILD_WINDOWS: pip install delvewheel
           CIBW_REPAIR_WHEEL_COMMAND_WINDOWS: delvewheel repair -w {dest_dir} {wheel}
           CIBW_TEST_COMMAND: python -c "from torq import _vm, _audio; print('native ok', _vm, _audio)"
