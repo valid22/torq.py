@@ -256,9 +256,7 @@ Either way, the language semantics stay the ones in this document: `Time` and `D
 
 ## C++ extension
 
-`torq/native/vm.cpp` compiles to `torq._vm` with the system C++ compiler. pybind11 is not required, and this does not fork CPython. `g++` is the compiler that has the standard library headers; on this machine `c++` is clang and does not.
-
-The extension owns the sample counter `now` and the shred wake queue. Wakes are integer sample counts. `spork` assigns a creation id and queues that shred at the current sample. `yield_dur` reschedules it. When two shreds share a wake sample, the smaller creation id runs first. A zero-sample yield is placed after the shreds already waiting at that sample. `pop` returns the next id and the sample `now` has moved to, or nothing if the queue is idle or the next wake is past an until-sample.
+`torq/native/vm.cpp` builds to `torq._vm` with the repo build script (`g++`). The extension owns the sample counter `now` and the shred wake queue. Wakes are integer sample counts. `spork` assigns a creation id and queues that shred at the current sample. `yield_dur` reschedules it. When two shreds share a wake sample, the smaller creation id runs first. A zero-sample yield is placed after the shreds already waiting at that sample. `pop` returns the next id and the sample `now` has moved to, or nothing if the queue is idle or the next wake is past an until-sample.
 
 Python keeps the generators, `Time`, and `Dur`. `NativeClock` in `torq/native_clock.py` calls `spork`, `pop`, `yield_dur`, and `now_samples`, then runs the generator itself. The extension does not call back into Python, does not open an audio device, and does not sleep. It is invoked on the Python thread. It is not the audio callback described above; that callback would run this same queue without entering Python.
 
@@ -268,10 +266,6 @@ Build from the repo root:
 
 ```bash
 bash torq/native/build_vm.sh
-# equivalent:
-g++ -std=c++17 -O2 -shared -fPIC $(python3-config --includes) \
-  -o torq/_vm$(python3-config --extension-suffix) \
-  torq/native/vm.cpp
 ```
 
 ## Lab timing

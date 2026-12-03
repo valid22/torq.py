@@ -1,5 +1,43 @@
 # Sim ticks — fixed `dt`, frames, pause, timescale, reset, clear hooks, lerp
 
+## Use case: pause a game loop
+
+junnu freezes the chase mid-frame so Laddu can inspect the last drawn
+`alpha`. While paused, `frame` and `step` are no-ops — resume and the
+fixed-timestep loop continues from the same tick:
+
+```python
+from torq import SimClock, second, spork, now
+
+sim = SimClock(second / 60)
+log = []
+
+def junnu_chase():
+    while True:
+        log.append(("junnu", sim.now, sim.tick))
+        yield sim.dt
+
+@sim.on_update
+def physics():
+    log.append(("update", sim.tick))
+
+@sim.on_render
+def laddu_draw():
+    log.append(("draw", float(sim.alpha)))
+
+with sim:
+    spork(junnu_chase)
+
+sim.frame(sim.dt)          # one fixed update + render
+sim.pause()                # freeze the chase
+sim.frame(sim.dt)          # no-op; Laddu still sees the frozen alpha
+sim.step(3)                # also no-op while paused
+assert sim.tick == 1 and sim.paused
+sim.resume()
+sim.frame(sim.dt)          # chase runs again
+assert sim.tick == 2
+```
+
 `SimClock` is Torque’s fixed-timestep clock for games and animation-style
 loops on the same logical timeline as shreds. No wall sleep: `step` and
 `frame` advance rational `Time` / `Dur` only.
