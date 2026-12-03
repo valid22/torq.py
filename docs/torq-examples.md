@@ -328,5 +328,5 @@ proto = (
 
 session = Session(proto, isi=50 * ms, name="junnu-block")
 session.run(Clock(), trials=3, driver=StubDriver(lines=("ttl0",)), daq=StubDAQ(sample_rate=1000))
-# session.as_dict() — stable offline snapshot of all trials
+# session.to_json() — JSON-safe offline snapshot (rational Time/Dur strings)
 ```

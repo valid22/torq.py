@@ -93,7 +93,7 @@ write_wav("beep.wav", buf, engine.sample_rate)
 | **Audio / synth** | `torq.audio.AudioEngine` | In-process UGens + embedded STK (Clarinet…Saxofony, NRev, JCRev, PRCRev, Chorus) on torq.py’s sample clock; offline WAV; optional PortAudio |
 | **MIDI / DMX cues** | `torq.cues.CueSchedule` | Note/CC/program/bend/DMX stamps; deterministic `events()`; SMF/`MidiFile` export via `to_midi`/`save_midi` (optional `mido`; DMX skipped); stub frames / `mido` / composite live sinks |
 | **Sim ticks** | `SimClock(dt)` | Fixed-timestep `step` / accumulator `frame` + `reset` / `clear_hooks` / `lerp`; replay-stable |
-| **Lab protocols** | `torq.lab.Protocol` / `Session` | Stimuli, DAQ windows, multi-trial sessions; `StimulusDriver` / `DAQDevice` stubs |
+| **Lab protocols** | `torq.lab.Protocol` / `Session` | Stimuli, DAQ windows, multi-trial sessions; JSON-safe Timeline/session export; stubs |
 
 
 ### MIDI / DMX cues
@@ -190,6 +190,7 @@ timeline, fired = proto.run(clock, driver=driver, daq=daq)
 # Multi-trial session: N runs on one clock, stubs reset between trials
 session = Session(proto, isi=50 * ms)
 session.run(Clock(), trials=3, driver=StubDriver(lines=("ttl0",)), daq=StubDAQ())
+# session.to_json() — JSON-safe snapshot (rational Time/Dur strings)
 ```
 
 ## Documentation

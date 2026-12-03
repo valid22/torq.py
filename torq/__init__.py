@@ -24,6 +24,8 @@ from torq.lab import (
     TimelineEvent,
     TrialResult,
     Window,
+    dumps_timeline,
+    loads_timeline,
 )
 from torq.types import Dur, Time, Wait, minute, ms, samp, second
 
@@ -51,8 +53,10 @@ __all__ = [
     "Window",
     "at",
     "current_clock",
+    "dumps_timeline",
     "every",
     "lerp",
+    "loads_timeline",
     "minute",
     "ms",
     "now",

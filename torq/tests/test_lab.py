@@ -1,5 +1,6 @@
 """Lab timing: stimuli, DAQ windows, protocols, deterministic timelines."""
 
+import json
 import unittest
 
 from torq import Clock, Time, ms, second
@@ -16,6 +17,8 @@ from torq.lab import (
     TimelineEvent,
     TrialResult,
     Window,
+    dumps_timeline,
+    loads_timeline,
 )
 
 
@@ -137,14 +140,14 @@ class ProtocolRunTest(unittest.TestCase):
             ["window_open", "window_close"],
         )
         buf = daq.buffers["adc"][0]
-        self.assertEqual(buf["start"], _zero())
-        self.assertEqual(buf["end"], _zero() + 100 * ms)
+        self.assertEqual(buf["start"], "0")
+        self.assertEqual(buf["end"], "1/10")
         self.assertEqual(len(buf["samples"]), 100)
-        self.assertEqual(buf["channels"], ("mic",))
+        self.assertEqual(buf["channels"], ["mic"])
         self.assertEqual(buf["by_channel"]["mic"], [0.0] * 100)
         self.assertEqual(
             buf["marks"],
-            [("start", _zero()), ("end", _zero() + 100 * ms)],
+            [["start", "0"], ["end", "1/10"]],
         )
         self.assertTrue(driver.ops[0] == ("arm",))
         self.assertTrue(driver.ops[-1] == ("disarm",))
@@ -200,6 +203,37 @@ class TimelineTest(unittest.TestCase):
             [e.kind for e in timeline.events],
             ["window_open", "stimulus_on", "mark", "stimulus_off", "window_close"],
         )
+
+
+class TimelineJsonTest(unittest.TestCase):
+    def test_plan_json_round_trip_equals_timeline(self):
+        proto = (
+            Protocol("meow-trial")
+            .mark("ready")
+            .window("adc", duration=100 * ms, channels=("mic",), rate=1000, advance=False)
+            .stimulus(
+                "meow",
+                duration=20 * ms,
+                onset=25 * ms,
+                payload={"who": "Laddu"},
+                advance=False,
+            )
+            .wait(100 * ms)
+            .mark("done")
+        )
+        planned = proto.plan()
+        text = dumps_timeline(planned, sort_keys=True)
+        self.assertEqual(json.dumps(planned.as_dict(), sort_keys=True), text)
+        restored = loads_timeline(text)
+        self.assertEqual(restored, planned)
+        self.assertEqual(loads_timeline(planned.as_dict()), planned)
+
+    def test_non_json_payload_raises(self):
+        event = TimelineEvent(_zero(), "mark", "x", payload=object())
+        with self.assertRaises(TypeError):
+            event.as_dict()
+        with self.assertRaises(TypeError):
+            Timeline([event]).as_dict()
 
 
 class DriverInterfaceTest(unittest.TestCase):
@@ -356,6 +390,22 @@ class SessionTest(unittest.TestCase):
             session = Session(proto, isi=25 * ms)
             session.run(clock, trials=3, driver=driver, daq=daq)
             return session.as_dict()
+
+        self.assertEqual(once(), once())
+
+    def test_session_json_stable_across_runs(self):
+        def once():
+            proto = _meow_trial()
+            clock = Clock()
+            driver = StubDriver(lines=("ttl0",))
+            daq = StubDAQ(sample_rate=1000)
+            session = Session(proto, isi=25 * ms, name="junnu-json")
+            session.run(clock, trials=3, driver=driver, daq=daq)
+            payload = session.to_jsonable()
+            text = session.to_json(sort_keys=True, separators=(",", ":"))
+            # stdlib json accepts the snapshot without a custom encoder
+            self.assertEqual(json.dumps(payload, sort_keys=True, separators=(",", ":")), text)
+            return text
 
         self.assertEqual(once(), once())
 

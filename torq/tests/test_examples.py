@@ -151,3 +151,10 @@ class ExamplesTest(unittest.TestCase):
         )
         self.assertEqual(result["now"], _zero() + 400 * ms)
         self.assertEqual(len(result["as_dict"]["trials"]), 3)
+        import json
+
+        self.assertEqual(json.loads(result["to_json"])["name"], "junnu-block")
+        self.assertEqual(
+            result["to_json"],
+            run_lab_session(Clock())["to_json"],
+        )

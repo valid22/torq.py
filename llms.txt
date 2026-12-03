@@ -26,8 +26,9 @@ from torq.audio import AudioEngine
 from torq import Clock, SimClock, Time, Dur, second, ms, samp, minute, lerp
 from torq import spork, now, wait, until, every, at, Pat, p, shred
 from torq import Protocol, Session, Stimulus, Window, StubDriver, StubDAQ, StimulusDriver, DAQDevice
+from torq import dumps_timeline, loads_timeline
 from torq.cues import CueSchedule, StubBackend, MidoBackend, CompositeBackend, has_mido
-from torq.lab import Protocol, Session, Stimulus, Window, StubDriver, StubDAQ  # also re-exported
+from torq.lab import Protocol, Session, Stimulus, Window, StubDriver, StubDAQ, dumps_timeline, loads_timeline
 from torq.audio import AudioEngine, write_wav, has_output_device
 ```
 
@@ -38,7 +39,7 @@ from torq.audio import AudioEngine, write_wav, has_output_device
 - **Audio:** graph with `>>`, drive params from shreds, `render_while(clock, until=...)` offline or `play_while` if a device exists. STK instruments/effects (Clarinet…Saxofony, NRev, JCRev, PRCRev, Chorus) are torq.py UGens on the sample clock.
 - **Cues:** `CueSchedule` stamps MIDI/DMX at logical `now` (note/cc/program_change/pitch_bend/dmx); `events()` is deterministic offline; `to_midi`/`save_midi` export SMF when optional `mido` is installed (DMX skipped; default 480 TPB / 500000 µs/beat); live sinks: `StubBackend` (DMX frames + note/program/bend tracking), `MidoBackend`, `CompositeBackend`.
 - **Sim:** `SimClock(dt)` fixed `step(n)` / `on_step`|`on_update`; `frame(elapsed)` accumulator drains updates then `on_render` with `alpha`; `reset()` for replay (hooks stay, shreds clear); `clear_hooks` / `off_step`|`off_update` / `off_render` drop registrations (silent no-op if missing); `lerp(a, b)` uses `alpha` when `t` omitted; see `docs/torq-sim.md`.
-- **Lab:** `Protocol.plan()` → deterministic offline `Timeline`; `.run(clock)` fires `StimulusDriver` / `DAQDevice` (stubs or hardware) on the same clock. `Session` runs N sequential trials with optional ISI; arm once; stub `reset` between trials; `as_dict()` for offline diffs.
+- **Lab:** `Protocol.plan()` → deterministic offline `Timeline`; `.run(clock)` fires `StimulusDriver` / `DAQDevice` (stubs or hardware) on the same clock. `Session` runs N sequential trials with optional ISI; arm once; stub `reset` between trials. JSON-safe export: `Timeline.as_dict` / `dumps_timeline` / `loads_timeline`; `Session.to_jsonable()` / `.to_json()` (rational `Time`/`Dur` strings; non-JSON payloads raise `TypeError`).
 
 
 ## Anti-patterns
@@ -180,7 +181,8 @@ proto = (
 )
 session = Session(proto, isi=50 * ms)
 session.run(Clock(), trials=3, driver=StubDriver(lines=("ttl0",)), daq=StubDAQ(sample_rate=1000))
-# session.trials[i].fired matches plan(origin=...); session.as_dict() is stable
+# session.trials[i].fired matches plan(origin=...); session.to_json() is stable
+# dumps_timeline(proto.plan()) → loads_timeline(...) equals the plan Timeline
 ```
 
 User: “Async-looking code but sample-exact waits.”

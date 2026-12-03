@@ -5,7 +5,8 @@ Scientific-instrument helpers on the same logical clock as musical shreds.
 re-exported from `torq`). Hardware backends implement `StimulusDriver` /
 `DAQDevice`; the shipping stubs record edges for dry-run. `Protocol.plan()`
 always builds a deterministic offline `Timeline` with no devices. `Session`
-repeats a template protocol across N trials on one clock.
+repeats a template protocol across N trials on one clock. Timeline and
+session snapshots are JSON-safe via `as_dict` / `to_json` (stdlib `json`).
 
 ## Imports
 
@@ -14,9 +15,9 @@ from torq import Clock, ms, second
 from torq.lab import (
     Protocol, Session, TrialResult, Stimulus, Window, Timeline,
     StimulusDriver, DAQDevice, SampleRecord,
-    StubDriver, StubDAQ,
+    StubDriver, StubDAQ, dumps_timeline, loads_timeline,
 )
-# or: from torq import Protocol, Session, StubDriver, StubDAQ
+# or: from torq import Protocol, Session, StubDriver, StubDAQ, dumps_timeline
 ```
 
 ## Mental model
@@ -28,7 +29,8 @@ from torq.lab import (
 | `Protocol` | Sequence builder — cursor, waits/ISIs, marks, `times`/`extend` |
 | `Session` | N sequential trials of a template protocol + optional inter-trial `isi` |
 | `TrialResult` | Per-trial timeline, fired edges, stub log/record slices |
-| `Timeline` | Sorted offline edges: open/on/mark/off/close |
+| `Timeline` | Sorted offline edges: open/on/mark/off/close; `as_dict` / `to_json` |
+| `dumps_timeline` / `loads_timeline` | Stdlib JSON round-trip for plan timelines |
 | `StimulusDriver` / `DAQDevice` | Base interfaces — subclass for real TTL/ADC |
 | `StubDriver` / `StubDAQ` | Recording stubs — lines, arm/disarm, inject, `SampleRecord` |
 
@@ -59,6 +61,10 @@ proto = (
 timeline = proto.plan()   # pure data — no clock, no devices
 # ready@0, window_open@0, stimulus_on@25ms, stimulus_off@45ms,
 # window_close@100ms, done@100ms
+
+# junnu saves the plan; Laddu reloads it later — same edges
+text = dumps_timeline(timeline)
+assert loads_timeline(text) == timeline
 ```
 
 `onset=` / `start=` place events relative to the protocol origin. Default
@@ -128,12 +134,40 @@ daq = StubDAQ(sample_rate=1000)
 session = Session(proto, isi=50 * ms, name="junnu-block")
 session.run(clock, trials=3, driver=driver, daq=daq)
 # len(session.trials) == 3; each trial.fired matches that trial's plan()
-# len(daq.records) == 3; session.as_dict() is stable across identical runs
+# len(daq.records) == 3; session.to_json() is stable across identical runs
 ```
 
 `arm=True` (default) arms the driver and DAQ **once** around the whole
 session and disarms in a `finally` — same idea as `Protocol.run`, without
 nested arm/disarm per trial. Pass `arm=False` to manage hardware yourself.
+
+## JSON-safe export
+
+`Time` / `Dur` encode as **rational strings** (`"0"`, `"1/40"` for 25 ms) —
+deterministic and reversible via `Fraction`. Event kinds, names, and payloads
+must already be plain JSON types (`None` / bool / int / float / str / list /
+dict with str keys). Non-JSON payloads raise `TypeError` (no silent
+stringify).
+
+| API | Role |
+| --- | --- |
+| `TimelineEvent.as_dict()` / `Timeline.as_dict()` | Nested JSON-safe dict (no live `ref`) |
+| `Timeline.to_json()` / `dumps_timeline` / `loads_timeline` | Stdlib round-trip for plan timelines |
+| `TrialResult.as_dict()` / `.to_jsonable()` / `.to_json()` | Per-trial snapshot |
+| `Session.as_dict()` / `.to_jsonable()` / `.to_json()` | Full multi-trial snapshot |
+| `SampleRecord.as_dict()` | Rational start/end/mark times; list channels |
+
+```python
+import json
+from torq.lab import dumps_timeline, loads_timeline
+
+planned = proto.plan()
+json.dumps(planned.as_dict())          # succeeds without a custom encoder
+assert loads_timeline(dumps_timeline(planned)) == planned
+
+blob = session.to_json(sort_keys=True)  # identical text on a second identical run
+json.loads(blob)                        # trials / isi / records all plain JSON
+```
 
 ## Richer driver / DAQ surfaces
 
@@ -161,7 +195,7 @@ daq.inject(clock.now, {"mic": 0.5, "force": -1.0})
 # on close: SampleRecord with by_channel buffers + in-window marks
 rec = daq.records[-1]
 rec.by_channel["mic"]
-rec.as_dict()   # same shape as daq.buffers[name][-1]
+rec.as_dict()   # JSON-safe; same shape as daq.buffers[name][-1]
 ```
 
 ## Hardware later
