@@ -39,7 +39,7 @@ from torq.audio import AudioEngine, write_wav, has_output_device
 - **Audio:** graph with `>>`, drive params from shreds, `render_while(clock, until=...)` offline or `play_while` if a device exists. STK instruments/effects (Clarinet…Saxofony, NRev, JCRev, PRCRev, Chorus) are torq.py UGens on the sample clock.
 - **Cues:** `CueSchedule` stamps MIDI/DMX at logical `now` (note/cc/program_change/pitch_bend/aftertouch/dmx; `channel_pressure` aliases aftertouch); `events()` is deterministic offline; `to_midi`/`save_midi` export SMF when optional `mido` is installed (DMX skipped; default 480 TPB / 500000 µs/beat); live sinks: `StubBackend` (DMX frames + note/program/bend/aftertouch tracking), `MidoBackend`, `CompositeBackend`.
 - **Sim:** `SimClock(dt)` fixed `step(n)` / `on_step`|`on_update`; `frame(elapsed)` banks `elapsed * timescale`, drains updates then `on_render` with `alpha`; `pause`/`resume`/`paused` freeze `step`/`frame`/`run_ticks`; `timescale` (`>= 0`, default `1.0`) scales `frame` only (`0` freezes `frame`; `paused` wins); `reset()` for replay (hooks stay, shreds clear; pause/timescale unchanged); `clear_hooks` / `off_step`|`off_update` / `off_render` drop registrations (silent no-op if missing); `lerp(a, b)` uses `alpha` when `t` omitted; see `docs/torq-sim.md`.
-- **Lab:** `Protocol.plan()` → deterministic offline `Timeline`; `.run(clock)` fires `StimulusDriver` / `DAQDevice` (stubs or hardware) on the same clock. `Session` runs N sequential trials with optional ISI; arm once; stub `reset` between trials. JSON-safe export: `Timeline.as_dict` / `dumps_timeline` / `loads_timeline`; `Session.to_jsonable()` / `.to_json()` (rational `Time`/`Dur` strings; non-JSON payloads raise `TypeError`).
+- **Lab:** `Protocol.plan()` → deterministic offline `Timeline` (stimuli, windows, marks, `inject`); `.run(clock)` fires `StimulusDriver` / `DAQDevice` (stubs or hardware) on the same clock, applying planned `Protocol.inject` via `daq.inject`. `Session` runs N sequential trials with optional ISI; arm once; stub `reset` between trials. JSON-safe export: `Timeline.as_dict` / `dumps_timeline` / `loads_timeline`; `Session.to_jsonable()` / `.to_json()` (rational `Time`/`Dur` strings; non-JSON payloads raise `TypeError`).
 
 
 ## Anti-patterns
@@ -167,9 +167,11 @@ proto = (
     Protocol("meow-trial")
     .window("adc", duration=100 * ms, channels=("mic",), rate=1000, advance=False)
     .stimulus("meow", duration=20 * ms, onset=25 * ms, payload={"who": "Laddu"}, advance=False)
+    .inject({"mic": 0.75}, at=30 * ms, window="adc")
     .wait(100 * ms)
 )
 timeline, fired = proto.run(Clock(), driver=StubDriver(), daq=StubDAQ(sample_rate=1000))
+# planned inject lands in daq.records[0].by_channel["mic"][30]
 ```
 
 User: “Repeat a lab trial three times with ISI.”
@@ -182,12 +184,13 @@ proto = (
     Protocol("meow-trial")
     .window("adc", duration=100 * ms, channels=("mic",), rate=1000, advance=False)
     .stimulus("meow", duration=20 * ms, onset=25 * ms, payload={"who": "Laddu", "line": "ttl0"}, advance=False)
+    .inject({"mic": 0.8}, at=30 * ms, window="adc")
     .wait(100 * ms)
 )
 session = Session(proto, isi=50 * ms)
 session.run(Clock(), trials=3, driver=StubDriver(lines=("ttl0",)), daq=StubDAQ(sample_rate=1000))
 # session.trials[i].fired matches plan(origin=...); session.to_json() is stable
-# dumps_timeline(proto.plan()) → loads_timeline(...) equals the plan Timeline
+# dumps_timeline(proto.plan()) → loads_timeline(...) equals the plan Timeline (inject included)
 ```
 
 User: “Async-looking code but sample-exact waits.”

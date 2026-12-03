@@ -93,7 +93,7 @@ write_wav("beep.wav", buf, engine.sample_rate)
 | **Audio / synth** | `torq.audio.AudioEngine` | In-process UGens + embedded STK (Clarinet…Saxofony, NRev, JCRev, PRCRev, Chorus) on torq.py’s sample clock; offline WAV; optional PortAudio |
 | **MIDI / DMX cues** | `torq.cues.CueSchedule` | Note/CC/program/bend/aftertouch/DMX stamps; deterministic `events()`; SMF/`MidiFile` export via `to_midi`/`save_midi` (optional `mido`; DMX skipped); stub frames / `mido` / composite live sinks |
 | **Sim ticks** | `SimClock(dt)` | Fixed-timestep `step` / accumulator `frame` + `pause` / `timescale` / `reset` / `clear_hooks` / `lerp`; replay-stable |
-| **Lab protocols** | `torq.lab.Protocol` / `Session` | Stimuli, DAQ windows, multi-trial sessions; JSON-safe Timeline/session export; stubs |
+| **Lab protocols** | `torq.lab.Protocol` / `Session` | Stimuli, DAQ windows, planned `inject` steps, multi-trial sessions; JSON-safe Timeline/session export; stubs |
 
 
 ### MIDI / DMX cues
@@ -183,14 +183,16 @@ proto = (
         payload={"who": "Laddu", "line": "ttl0"},
         advance=False,
     )
+    .inject({"mic": 0.75}, at=30 * ms, window="adc")  # planned stub sample
     .wait(100 * ms)
     .mark("done")
 )
 
-timeline = proto.plan()  # offline, no hardware
+timeline = proto.plan()  # offline, no hardware (includes inject edges)
 clock = Clock()
 driver, daq = StubDriver(lines=("ttl0",)), StubDAQ(sample_rate=1000)
 timeline, fired = proto.run(clock, driver=driver, daq=daq)
+# daq.records[0].by_channel["mic"][30] == 0.75
 
 # Multi-trial session: N runs on one clock, stubs reset between trials
 session = Session(proto, isi=50 * ms)

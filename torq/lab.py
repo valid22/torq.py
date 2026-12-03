@@ -4,10 +4,10 @@
 sequences share the same ``Time`` / ``Dur`` model as musical shreds. Hardware
 is optional: subclass ``StimulusDriver`` / ``DAQDevice`` (or use the recording
 ``StubDriver`` / ``StubDAQ``). ``Protocol.plan()`` always builds a deterministic
-offline ``Timeline`` with no devices. ``Session`` repeats a template protocol
-across N trials on one clock, indexing per-trial stubs without wiping prior
-DAQ ``records``. Timelines and sessions export through JSON-safe ``as_dict`` /
-``to_json`` helpers (stdlib ``json`` only).
+offline ``Timeline`` with no devices — including scheduled ``inject`` edges.
+``Session`` repeats a template protocol across N trials on one clock, indexing
+per-trial stubs without wiping prior DAQ ``records``. Timelines and sessions
+export through JSON-safe ``as_dict`` / ``to_json`` helpers (stdlib ``json`` only).
 """
 
 from __future__ import annotations
@@ -23,8 +23,9 @@ _KIND_ORDER = {
     "window_open": 0,
     "stimulus_on": 1,
     "mark": 2,
-    "stimulus_off": 3,
-    "window_close": 4,
+    "inject": 3,
+    "stimulus_off": 4,
+    "window_close": 5,
 }
 
 
@@ -185,7 +186,7 @@ class Window:
 
 
 class TimelineEvent:
-    """One edge on a planned timeline (stimulus/window/mark)."""
+    """One edge on a planned timeline (stimulus/window/mark/inject)."""
 
     __slots__ = ("time", "kind", "name", "ref", "payload")
 
@@ -718,6 +719,34 @@ class StubDAQ(DAQDevice):
         self.ops.append(("inject", when, payload, win_key))
 
 
+def _normalize_inject_values(values):
+    """JSON-safe inject payload: channel→float map or float sequence."""
+    if isinstance(values, dict):
+        out = {}
+        for key, item in values.items():
+            if not isinstance(key, str):
+                raise TypeError("inject mapping keys must be str")
+            out[key] = float(item)
+        return out
+    try:
+        seq = list(values)
+    except TypeError as exc:
+        raise TypeError("inject values must be a mapping or sequence") from exc
+    return [float(item) for item in seq]
+
+
+def _inject_window_name(window):
+    if window is None:
+        return None
+    if isinstance(window, str):
+        if not window:
+            raise TypeError("inject window name must be a non-empty string")
+        return window
+    if isinstance(window, Window):
+        return window.name
+    raise TypeError("inject window must be a name string, Window, or None")
+
+
 def _dispatch(event, *, driver, daq, fired):
     fired.append(event)
     if event.kind == "stimulus_on" and driver is not None:
@@ -728,6 +757,9 @@ def _dispatch(event, *, driver, daq, fired):
         daq.window_open(event.ref, event.time)
     elif event.kind == "window_close" and daq is not None:
         daq.window_close(event.ref, event.time)
+    elif event.kind == "inject" and daq is not None:
+        win = event.name if event.name else None
+        daq.inject(event.time, event.payload, window=win)
     elif event.kind == "mark":
         if driver is not None:
             driver.mark(event.name, event.time)
@@ -736,11 +768,11 @@ def _dispatch(event, *, driver, daq, fired):
 
 
 class Protocol:
-    """Experiment sequence: stimuli, DAQ windows, waits, and marks.
+    """Experiment sequence: stimuli, DAQ windows, waits, marks, and injects.
 
-    The write cursor advances as steps are added. Pass ``onset=`` / ``start=``
-    to place events absolutely relative to the protocol origin (and optionally
-    ``advance=False`` so overlapping steps do not move the cursor).
+    The write cursor advances as steps are added. Pass ``onset=`` / ``start=`` /
+    ``at=`` to place events absolutely relative to the protocol origin (and
+    optionally ``advance=False`` so overlapping steps do not move the cursor).
     """
 
     def __init__(self, name=""):
@@ -751,6 +783,7 @@ class Protocol:
         self._stimuli = []
         self._windows = []
         self._marks = []
+        self._injects = []
 
     @property
     def cursor(self):
@@ -769,10 +802,16 @@ class Protocol:
         return tuple(self._marks)
 
     @property
+    def injects(self):
+        """Scheduled injects as ``(at, values, window_name_or_None)`` tuples."""
+        return tuple(self._injects)
+
+    @property
     def duration(self):
         ends = [self._cursor]
         ends.extend(s.end for s in self._stimuli)
         ends.extend(w.end for w in self._windows)
+        ends.extend(when for when, _values, _window in self._injects)
         longest = ends[0]
         for end in ends[1:]:
             if end > longest:
@@ -795,6 +834,31 @@ class Protocol:
         self._windows.append(win)
         if advance and win.end > self._cursor:
             self._cursor = win.end
+        return self
+
+    def inject(self, values, *, at=None, window=None, advance=False):
+        """Schedule a DAQ inject at the write cursor (or absolute ``at=``).
+
+        ``values`` is a channel→float mapping or a float sequence (same shapes
+        ``StubDAQ.inject`` accepts). ``window`` names the target acquisition
+        window (string / ``Window``); ``None`` means every open window at
+        playback. Default ``advance=False`` — injects are point events and do
+        not move the cursor unless ``advance=True`` (cursor jumps to ``at``).
+
+        During ``run`` / ``Session``, a attached DAQ receives
+        ``daq.inject(when, values, window=...)``. Without a DAQ the timeline
+        still carries the ``inject`` edge. Named-window injects outside an open
+        window raise on ``StubDAQ`` (``KeyError``); ``window=None`` with no
+        open windows is a no-op write (ops still record the call).
+        """
+        when = self._cursor if at is None else _as_dur(at, "set inject time")
+        if when.seconds < 0:
+            raise TypeError("inject time cannot be negative")
+        payload = _normalize_inject_values(values)
+        win_name = _inject_window_name(window)
+        self._injects.append((when, payload, win_name))
+        if advance and when > self._cursor:
+            self._cursor = when
         return self
 
     def wait(self, dur):
@@ -837,6 +901,8 @@ class Protocol:
             )
         for when, name in other._marks:
             self._marks.append((shift + when, name))
+        for when, values, win_name in other._injects:
+            self._injects.append((shift + when, values, win_name))
         end = shift + other.duration
         if end > self._cursor:
             self._cursor = end
@@ -885,6 +951,15 @@ class Protocol:
             )
         for when, name in self._marks:
             events.append(TimelineEvent(origin + when, "mark", name))
+        for when, values, win_name in self._injects:
+            events.append(
+                TimelineEvent(
+                    origin + when,
+                    "inject",
+                    win_name or "",
+                    payload=values,
+                )
+            )
         return Timeline(
             events,
             origin=origin,
@@ -948,7 +1023,8 @@ class Protocol:
     def __repr__(self):
         return (
             f"Protocol(name={self.name!r}, duration={self.duration!r}, "
-            f"stimuli={len(self._stimuli)}, windows={len(self._windows)})"
+            f"stimuli={len(self._stimuli)}, windows={len(self._windows)}, "
+            f"injects={len(self._injects)})"
         )
 
 

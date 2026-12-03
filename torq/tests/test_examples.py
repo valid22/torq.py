@@ -135,6 +135,7 @@ class ExamplesTest(unittest.TestCase):
         self.assertEqual(result["now"], _zero() + 100 * ms)
         self.assertEqual(result["samples"], 100)
         self.assertFalse(result["ttl0"])
+        self.assertEqual(result["mic_peak"], 0.75)
         self.assertEqual(
             result["marks"],
             [("ready", _zero()), ("done", _zero() + 100 * ms)],
@@ -142,6 +143,10 @@ class ExamplesTest(unittest.TestCase):
         self.assertEqual(
             result["timeline"][2],
             (_zero() + 25 * ms, "stimulus_on", "meow"),
+        )
+        self.assertEqual(
+            result["timeline"][3],
+            (_zero() + 30 * ms, "inject", "adc"),
         )
 
     def test_lab_session_example(self):
