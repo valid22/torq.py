@@ -281,5 +281,6 @@ def run_lab_session(clock):
         "records": len(daq.records),
         "ttl0": driver.get_line("ttl0"),
         "as_dict": session.as_dict(),
+        "to_json": session.to_json(sort_keys=True, separators=(",", ":")),
         "now": clock.now,
     }

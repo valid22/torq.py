@@ -20,7 +20,7 @@ from torq import (
     current_clock,
     Protocol, Session, TrialResult, Stimulus, Window, Timeline, TimelineEvent,
     StimulusDriver, DAQDevice, SampleRecord,
-    StubDriver, StubDAQ,
+    StubDriver, StubDAQ, dumps_timeline, loads_timeline,
 )
 ```
 
@@ -102,11 +102,12 @@ Shreds may be generators (`yield dur` or `yield ~dur`) or `async def` driven by 
 | `Protocol.plan()` | Deterministic offline `Timeline` (no hardware) |
 | `Protocol.play()` / `.run(clock, arm=True)` | Spork edges on the logical clock; optional arm/disarm |
 | `Session(protocol, isi=…)` / `.run(clock, trials=N, arm=True)` | N sequential trials on one clock; arm once; reset stubs between trials |
-| `TrialResult` / `Session.as_dict()` | Per-trial timeline/fired + stub log/record slices; stable offline diffs |
-| `Timeline` / `TimelineEvent` | Sorted edges (`window_open` → `stimulus_on` → `mark` → `stimulus_off` → `window_close`) |
+| `TrialResult` / `Session.as_dict()` / `.to_jsonable()` / `.to_json()` | JSON-safe per-trial / session snapshots (rational `Time`/`Dur` strings) |
+| `Timeline` / `TimelineEvent` | Sorted edges (`window_open` → `stimulus_on` → `mark` → `stimulus_off` → `window_close`); `.as_dict()` / `.to_json()` |
+| `dumps_timeline` / `loads_timeline` | Stdlib JSON round-trip for plan timelines |
 | `StimulusDriver` / `DAQDevice` | Base hardware interfaces (no-op defaults) |
 | `StubDriver` / `StubDAQ` | Recording stubs — lines, arm/disarm, inject, marks |
-| `SampleRecord` | Closed DAQ window (`samples`, `by_channel`, in-window `marks`) |
+| `SampleRecord` | Closed DAQ window (`samples`, `by_channel`, in-window `marks`); JSON-safe `.as_dict()` |
 
 ---
 

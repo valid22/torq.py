@@ -6,10 +6,15 @@ is optional: subclass ``StimulusDriver`` / ``DAQDevice`` (or use the recording
 ``StubDriver`` / ``StubDAQ``). ``Protocol.plan()`` always builds a deterministic
 offline ``Timeline`` with no devices. ``Session`` repeats a template protocol
 across N trials on one clock, indexing per-trial stubs without wiping prior
-DAQ ``records``.
+DAQ ``records``. Timelines and sessions export through JSON-safe ``as_dict`` /
+``to_json`` helpers (stdlib ``json`` only).
 """
 
 from __future__ import annotations
+
+import json
+import math
+from fractions import Fraction
 
 from torq.context import current_clock
 from torq.types import Dur, Time
@@ -21,6 +26,61 @@ _KIND_ORDER = {
     "stimulus_off": 3,
     "window_close": 4,
 }
+
+
+def _rational_text(seconds):
+    """Deterministic Fraction text for ``Time`` / ``Dur`` seconds."""
+    seconds = Fraction(seconds)
+    if seconds.denominator == 1:
+        return str(seconds.numerator)
+    return f"{seconds.numerator}/{seconds.denominator}"
+
+
+def _encode_time_or_dur(value, what="time"):
+    if isinstance(value, (Time, Dur)):
+        return _rational_text(value.seconds)
+    raise TypeError(f"cannot encode non-{what} as rational text")
+
+
+def _jsonable(value, *, what="value"):
+    """Convert a value to plain JSON types; ``TypeError`` on non-JSON payloads.
+
+    ``Time`` / ``Dur`` become rational strings. Nested ``dict`` / ``list`` /
+    ``tuple`` are walked. Dict keys must be strings. Non-finite floats and
+    other Python objects raise ``TypeError``.
+    """
+    if value is None or isinstance(value, (bool, str)):
+        return value
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise TypeError(f"non-JSON {what}: non-finite float")
+        return value
+    if isinstance(value, (Time, Dur)):
+        return _encode_time_or_dur(value)
+    if isinstance(value, dict):
+        out = {}
+        for key, item in value.items():
+            if not isinstance(key, str):
+                raise TypeError(f"non-JSON {what}: dict keys must be str")
+            out[key] = _jsonable(item, what=what)
+        return out
+    if isinstance(value, (list, tuple)):
+        return [_jsonable(item, what=what) for item in value]
+    raise TypeError(f"non-JSON {what}: {type(value).__name__}")
+
+
+def _parse_time(text, what="time"):
+    if not isinstance(text, str):
+        raise TypeError(f"{what} must be a rational string")
+    return Time(Fraction(text))
+
+
+def _parse_dur(text, what="duration"):
+    if not isinstance(text, str):
+        raise TypeError(f"{what} must be a rational string")
+    return Dur(Fraction(text))
 
 
 def _as_dur(value, what="use"):
@@ -138,6 +198,19 @@ class TimelineEvent:
         self.ref = ref
         self.payload = payload
 
+    def as_dict(self):
+        """JSON-safe snapshot: rational ``time`` string; payload must be JSON-safe.
+
+        Live ``ref`` (Stimulus/Window) is omitted. Non-JSON payloads raise
+        ``TypeError`` (see ``_jsonable``).
+        """
+        return {
+            "time": _encode_time_or_dur(self.time),
+            "kind": self.kind,
+            "name": self.name,
+            "payload": _jsonable(self.payload, what="timeline payload"),
+        }
+
     def __repr__(self):
         return f"TimelineEvent({self.time!r}, {self.kind!r}, {self.name!r})"
 
@@ -177,6 +250,19 @@ class Timeline:
     def times(self):
         return tuple(e.time for e in self.events)
 
+    def as_dict(self):
+        """JSON-safe snapshot: rational ``origin`` / ``duration``; event dicts."""
+        return {
+            "name": self.name,
+            "origin": _encode_time_or_dur(self.origin),
+            "duration": _encode_time_or_dur(self.duration),
+            "events": [event.as_dict() for event in self.events],
+        }
+
+    def to_json(self, **kwargs):
+        """Serialize with stdlib ``json.dumps`` (JSON-safe ``as_dict``)."""
+        return json.dumps(self.as_dict(), **kwargs)
+
     def __len__(self):
         return len(self.events)
 
@@ -198,6 +284,46 @@ class Timeline:
             f"Timeline(name={self.name!r}, duration={self.duration!r}, "
             f"events={len(self.events)})"
         )
+
+
+def dumps_timeline(timeline, **kwargs):
+    """``json.dumps`` a ``Timeline`` via ``Timeline.as_dict``."""
+    if not isinstance(timeline, Timeline):
+        raise TypeError("dumps_timeline expects a Timeline")
+    return timeline.to_json(**kwargs)
+
+
+def loads_timeline(data):
+    """Rebuild a ``Timeline`` from ``dumps_timeline`` / ``Timeline.to_json`` text or dict.
+
+    Restores ``Time`` / ``Dur`` from rational strings. Event ``ref`` links are
+    not preserved (plan equality uses time/kind/name/payload only).
+    """
+    if isinstance(data, str):
+        data = json.loads(data)
+    if not isinstance(data, dict):
+        raise TypeError("loads_timeline expects a JSON object or dict")
+    raw_events = data.get("events", ())
+    if not isinstance(raw_events, (list, tuple)):
+        raise TypeError("timeline events must be a list")
+    events = []
+    for entry in raw_events:
+        if not isinstance(entry, dict):
+            raise TypeError("timeline event must be an object")
+        events.append(
+            TimelineEvent(
+                _parse_time(entry["time"]),
+                entry["kind"],
+                entry["name"],
+                payload=entry.get("payload"),
+            )
+        )
+    return Timeline(
+        events,
+        origin=_parse_time(data.get("origin", "0"), what="origin"),
+        duration=_parse_dur(data.get("duration", "0"), what="duration"),
+        name=data.get("name", "") or "",
+    )
 
 
 def _as_level(value, what="level"):
@@ -365,15 +491,18 @@ class SampleRecord:
         self.marks = tuple(marks)
 
     def as_dict(self):
+        """JSON-safe snapshot: rational ``start`` / ``end`` / mark times."""
         return {
             "name": self.name,
-            "start": self.start,
-            "end": self.end,
-            "channels": self.channels,
+            "start": _encode_time_or_dur(self.start),
+            "end": _encode_time_or_dur(self.end),
+            "channels": list(self.channels),
             "rate": self.rate,
             "samples": list(self.samples),
             "by_channel": {ch: list(vals) for ch, vals in self.by_channel.items()},
-            "marks": list(self.marks),
+            "marks": [
+                [name, _encode_time_or_dur(when)] for name, when in self.marks
+            ],
         }
 
     def __eq__(self, other):
@@ -823,10 +952,6 @@ class Protocol:
         )
 
 
-def _event_tuple(event):
-    return (event.time, event.kind, event.name, event.payload)
-
-
 class TrialResult:
     """One trial from ``Session.run``: timeline, fired edges, and stub slices."""
 
@@ -843,16 +968,25 @@ class TrialResult:
         self.records = tuple(records)
 
     def as_dict(self):
+        """JSON-safe snapshot (rational times; nested timeline / record dicts)."""
         return {
             "index": self.index,
-            "origin": self.origin,
-            "timeline": [_event_tuple(e) for e in self.timeline.events],
-            "fired": [_event_tuple(e) for e in self.fired],
-            "driver_log": list(self.driver_log),
+            "origin": _encode_time_or_dur(self.origin),
+            "timeline": self.timeline.as_dict(),
+            "fired": [event.as_dict() for event in self.fired],
+            "driver_log": _jsonable(self.driver_log, what="driver_log"),
             "records": [
-                r.as_dict() if hasattr(r, "as_dict") else r for r in self.records
+                r.as_dict() if hasattr(r, "as_dict") else _jsonable(r, what="record")
+                for r in self.records
             ],
         }
+
+    def to_jsonable(self):
+        """Alias for ``as_dict`` — full trial snapshot for ``json.dumps``."""
+        return self.as_dict()
+
+    def to_json(self, **kwargs):
+        return json.dumps(self.as_dict(), **kwargs)
 
     def __eq__(self, other):
         if not isinstance(other, TrialResult):
@@ -902,18 +1036,27 @@ class Session:
         return tuple(self._trials)
 
     def as_dict(self):
+        """JSON-safe session snapshot (rational ``isi``; trial ``as_dict`` rows)."""
         return {
             "name": self.name,
-            "isi": self.isi,
+            "isi": _encode_time_or_dur(self.isi),
             "trials": [trial.as_dict() for trial in self._trials],
         }
+
+    def to_jsonable(self):
+        """Alias for ``as_dict`` — full session snapshot for ``json.dumps``."""
+        return self.as_dict()
+
+    def to_json(self, **kwargs):
+        """Serialize with stdlib ``json.dumps`` (JSON-safe ``as_dict``)."""
+        return json.dumps(self.as_dict(), **kwargs)
 
     def run(self, clock, *, trials=1, driver=None, daq=None, arm=True):
         """Run the template protocol ``trials`` times on ``clock``.
 
         Each trial's origin is ``clock.now`` at its start. After trial 0, an
         optional ``isi`` is advanced and stubs are ``reset()`` before the next
-        trial. Returns ``self`` (read ``.trials`` / ``.as_dict()``).
+        trial. Returns ``self`` (read ``.trials`` / ``.as_dict()`` / ``.to_json()``).
         """
         if isinstance(trials, bool) or not isinstance(trials, int) or trials < 1:
             raise ValueError("trial count must be a positive integer")
@@ -994,4 +1137,6 @@ __all__ = [
     "TimelineEvent",
     "TrialResult",
     "Window",
+    "dumps_timeline",
+    "loads_timeline",
 ]
