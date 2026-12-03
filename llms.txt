@@ -37,7 +37,7 @@ from torq.audio import AudioEngine, write_wav, has_output_device
 - One logical `now` (`Time`) shared across domains. Advancing happens via `yield dur`, `await (~dur)`, `advance`, `run`, or `SimClock.step` / `frame`.
 - Never use `time.sleep` / `asyncio.sleep` for timed waits inside shreds.
 - **Audio:** graph with `>>`, drive params from shreds, `render_while(clock, until=...)` offline or `play_while` if a device exists. STK instruments/effects (Clarinet…Saxofony, NRev, JCRev, PRCRev, Chorus) are torq.py UGens on the sample clock.
-- **Cues:** `CueSchedule` stamps MIDI/DMX at logical `now` (note/cc/program_change/pitch_bend/dmx); `events()` is deterministic offline; `to_midi`/`save_midi` export SMF when optional `mido` is installed (DMX skipped; default 480 TPB / 500000 µs/beat); live sinks: `StubBackend` (DMX frames + note/program/bend tracking), `MidoBackend`, `CompositeBackend`.
+- **Cues:** `CueSchedule` stamps MIDI/DMX at logical `now` (note/cc/program_change/pitch_bend/aftertouch/dmx; `channel_pressure` aliases aftertouch); `events()` is deterministic offline; `to_midi`/`save_midi` export SMF when optional `mido` is installed (DMX skipped; default 480 TPB / 500000 µs/beat); live sinks: `StubBackend` (DMX frames + note/program/bend/aftertouch tracking), `MidoBackend`, `CompositeBackend`.
 - **Sim:** `SimClock(dt)` fixed `step(n)` / `on_step`|`on_update`; `frame(elapsed)` accumulator drains updates then `on_render` with `alpha`; `reset()` for replay (hooks stay, shreds clear); `clear_hooks` / `off_step`|`off_update` / `off_render` drop registrations (silent no-op if missing); `lerp(a, b)` uses `alpha` when `t` omitted; see `docs/torq-sim.md`.
 - **Lab:** `Protocol.plan()` → deterministic offline `Timeline`; `.run(clock)` fires `StimulusDriver` / `DAQDevice` (stubs or hardware) on the same clock. `Session` runs N sequential trials with optional ISI; arm once; stub `reset` between trials. JSON-safe export: `Timeline.as_dict` / `dumps_timeline` / `loads_timeline`; `Session.to_jsonable()` / `.to_json()` (rational `Time`/`Dur` strings; non-JSON payloads raise `TypeError`).
 
@@ -96,6 +96,7 @@ def junnu_phrase():
     cues.note_on(0, 60, 100)
     yield 250 * ms
     cues.pitch_bend(0, 9000)
+    cues.aftertouch(0, 72)  # channel pressure
     yield 250 * ms
     cues.note_off(0, 60)
     cues.dmx(1, {1: 255})

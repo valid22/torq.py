@@ -137,6 +137,7 @@ def run_cue_phrase(clock):
         cues.note_on(0, 60, 100)
         yield 250 * ms
         cues.pitch_bend(0, 9000)
+        cues.aftertouch(0, 72)  # channel pressure while held
         yield 250 * ms
         cues.note_off(0, 60)
         cues.cc(0, 1, 64)
@@ -165,6 +166,7 @@ def run_cue_midi_export(clock):
         cues.note_on(0, 60, 100)
         yield 250 * ms
         cues.pitch_bend(0, 9000)
+        cues.aftertouch(0, 72)  # junnu presses; SMF keeps this, skips DMX
         yield 250 * ms
         cues.note_off(0, 60)
         cues.cc(0, 1, 64)
