@@ -166,7 +166,7 @@ Requires built `torq._audio` (PyPI binary wheel, or `TORQ_NATIVE=1 pip install '
 | --- | --- |
 | `.dac`, `.blackhole` | Sinks |
 | `.sample_rate`, `.channels`, `.now_samples` | Engine state |
-| Factories | `SinOsc`, `TriOsc`, `SawOsc`, `SqrOsc`, `Noise`, `Gain`, `ADSR`, `LPF`, `HPF`, `Delay`, `Pan`, `Clarinet`, `BlowBotl`, `Plucked`, `Brass`, `Saxofony`, `NRev`, `JCRev`, `PRCRev`, `Chorus` |
+| Factories | `SinOsc`, `TriOsc`, `SawOsc`, `SqrOsc`, `Noise`, `Gain`, `ADSR`, `LPF`, `HPF`, `Delay`, `Pan`, `Clarinet`, `BlowBotl`, `Plucked`, `Brass`, `Saxofony`, `Rhodey`, `BeeThree`, `NRev`, `JCRev`, `PRCRev`, `Chorus` |
 | `.connect(src, dst)` | Same as `src >> dst` |
 | `.render(n)` / `.render_dur(dur)` | Offline buffers — mono `(N,)` or stereo `(N, 2)` |
 | `.render_while(clock, until=Time)` | Interleave shreds + offline render |

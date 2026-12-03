@@ -8,6 +8,7 @@
 
 #include <portaudio.h>
 
+#include "BeeThree.h"
 #include "BlowBotl.h"
 #include "Brass.h"
 #include "Chorus.h"
@@ -16,6 +17,7 @@
 #include "NRev.h"
 #include "PRCRev.h"
 #include "Plucked.h"
+#include "Rhodey.h"
 #include "Saxofony.h"
 #include "Stk.h"
 
@@ -23,6 +25,7 @@
 #include <cmath>
 #include <cstdint>
 #include <new>
+#include <string>
 #include <vector>
 
 #ifndef M_PI
@@ -52,6 +55,8 @@ enum Kind : int {
     KIND_CHORUS = 20,
     KIND_JCREV = 21,
     KIND_PRCREV = 22,
+    KIND_RHODEY = 23,
+    KIND_BEETHREE = 24,
 };
 
 enum EnvState : int {
@@ -113,7 +118,42 @@ static bool is_osc(int kind) {
 }
 static bool is_stk_instrument(int kind) {
     return kind == KIND_CLARINET || kind == KIND_BLOWBOTL || kind == KIND_PLUCKED
-        || kind == KIND_BRASS || kind == KIND_SAXOFONY;
+        || kind == KIND_BRASS || kind == KIND_SAXOFONY
+        || kind == KIND_RHODEY || kind == KIND_BEETHREE;
+}
+
+// Rhodey/BeeThree load sinewave.raw + fwavblnk.raw via STK FileLoop.
+// Point STK at the vendored rawwaves next to the torq package.
+static bool ensure_stk_rawwave_path() {
+    static bool done = false;
+    if (done) {
+        return true;
+    }
+    PyObject* torq = PyImport_ImportModule("torq");
+    if (torq == nullptr) {
+        return false;
+    }
+    PyObject* file_obj = PyObject_GetAttrString(torq, "__file__");
+    Py_DECREF(torq);
+    if (file_obj == nullptr) {
+        return false;
+    }
+    const char* file_c = PyUnicode_AsUTF8(file_obj);
+    if (file_c == nullptr) {
+        Py_DECREF(file_obj);
+        return false;
+    }
+    std::string path(file_c);
+    Py_DECREF(file_obj);
+    const auto slash = path.find_last_of("/\\");
+    if (slash == std::string::npos) {
+        PyErr_SetString(PyExc_RuntimeError, "cannot resolve torq package path for STK rawwaves");
+        return false;
+    }
+    std::string raw = path.substr(0, slash + 1) + "native/stk/rawwaves";
+    stk::Stk::setRawwavePath(raw);
+    done = true;
+    return true;
 }
 static bool is_stk_effect(int kind) {
     return kind == KIND_NREV || kind == KIND_JCREV || kind == KIND_PRCREV
@@ -547,6 +587,9 @@ static PyObject* make_stk_instrument(Engine* self, int kind, PyObject* args) {
     }
     // Ensure STK's global rate matches this engine before constructing delay lines.
     stk::Stk::setSampleRate(static_cast<stk::StkFloat>(self->sample_rate));
+    if ((kind == KIND_RHODEY || kind == KIND_BEETHREE) && !ensure_stk_rawwave_path()) {
+        return nullptr;
+    }
     try {
         const int id = add_node(self, kind);
         Node& n = (*self->nodes)[id];
@@ -563,6 +606,10 @@ static PyObject* make_stk_instrument(Engine* self, int kind, PyObject* args) {
             n.instrument = new stk::Brass(lowest);
         } else if (kind == KIND_SAXOFONY) {
             n.instrument = new stk::Saxofony(lowest);
+        } else if (kind == KIND_RHODEY) {
+            n.instrument = new stk::Rhodey();
+        } else if (kind == KIND_BEETHREE) {
+            n.instrument = new stk::BeeThree();
         }
         if (n.instrument == nullptr) {
             PyErr_SetString(PyExc_RuntimeError, "failed to create STK instrument");
@@ -594,6 +641,12 @@ static PyObject* engine_brass(Engine* self, PyObject* args) {
 }
 static PyObject* engine_saxofony(Engine* self, PyObject* args) {
     return make_stk_instrument(self, KIND_SAXOFONY, args);
+}
+static PyObject* engine_rhodey(Engine* self, PyObject* args) {
+    return make_stk_instrument(self, KIND_RHODEY, args);
+}
+static PyObject* engine_beethree(Engine* self, PyObject* args) {
+    return make_stk_instrument(self, KIND_BEETHREE, args);
 }
 
 static PyObject* engine_nrev(Engine* self, PyObject* args) {
@@ -1511,6 +1564,8 @@ static PyMethodDef engine_methods[] = {
     {"plucked", reinterpret_cast<PyCFunction>(engine_plucked), METH_VARARGS, nullptr},
     {"brass", reinterpret_cast<PyCFunction>(engine_brass), METH_VARARGS, nullptr},
     {"saxofony", reinterpret_cast<PyCFunction>(engine_saxofony), METH_VARARGS, nullptr},
+    {"rhodey", reinterpret_cast<PyCFunction>(engine_rhodey), METH_VARARGS, nullptr},
+    {"beethree", reinterpret_cast<PyCFunction>(engine_beethree), METH_VARARGS, nullptr},
     {"nrev", reinterpret_cast<PyCFunction>(engine_nrev), METH_VARARGS, nullptr},
     {"jcrev", reinterpret_cast<PyCFunction>(engine_jcrev), METH_VARARGS, nullptr},
     {"prcrev", reinterpret_cast<PyCFunction>(engine_prcrev), METH_VARARGS, nullptr},

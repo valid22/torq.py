@@ -300,6 +300,20 @@ class Saxofony(_StkInstrument):
         super().__init__(engine, engine._raw.saxofony(_as_float(freq, "freq")))
 
 
+class Rhodey(_StkInstrument):
+    """STK Fender Rhodes-like electric piano (FM)."""
+
+    def __init__(self, engine: "AudioEngine", freq: float = 220.0):
+        super().__init__(engine, engine._raw.rhodey(_as_float(freq, "freq")))
+
+
+class BeeThree(_StkInstrument):
+    """STK Hammond-oid organ (FM)."""
+
+    def __init__(self, engine: "AudioEngine", freq: float = 220.0):
+        super().__init__(engine, engine._raw.beethree(_as_float(freq, "freq")))
+
+
 class NRev(UGen):
     """STK NRev reverberator (mono in → stereo wet). ``t60`` is decay time in seconds."""
 
@@ -519,6 +533,12 @@ class AudioEngine:
 
     def Saxofony(self, freq: float = 220.0) -> Saxofony:
         return Saxofony(self, freq)
+
+    def Rhodey(self, freq: float = 220.0) -> Rhodey:
+        return Rhodey(self, freq)
+
+    def BeeThree(self, freq: float = 220.0) -> BeeThree:
+        return BeeThree(self, freq)
 
     def NRev(self, t60: float = 1.0, mix: float = 0.5) -> NRev:
         return NRev(self, t60, mix)

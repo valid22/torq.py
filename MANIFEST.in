@@ -7,7 +7,7 @@ recursive-include docs *.md
 
 # Package + optional native build sources (STK + build scripts)
 recursive-include torq *.py
-recursive-include torq/native *.cpp *.h *.sh LICENSE VENDOR.md
+recursive-include torq/native *.cpp *.h *.sh *.raw LICENSE VENDOR.md
 
 # Tests ride along in the sdist for downstream checkers; the wheel omits them
 # via [tool.setuptools.packages.find] exclude.
