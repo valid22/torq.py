@@ -1055,6 +1055,36 @@ static PyObject* engine_note_off(Engine* self, PyObject* args) {
     }
     Py_RETURN_NONE;
 }
+
+static PyObject* engine_control_change(Engine* self, PyObject* args) {
+    int id = 0;
+    int number = 0;
+    double value = 0.0;
+    if (!PyArg_ParseTuple(args, "iid", &id, &number, &value)) {
+        return nullptr;
+    }
+    if (!valid_id(self, id) || !is_stk_instrument((*self->nodes)[id].kind)) {
+        PyErr_SetString(PyExc_TypeError, "cannot controlChange a non-STK instrument");
+        return nullptr;
+    }
+    // STK instruments normalize value with ONE_OVER_128; match their 0–128 range.
+    if (value < 0.0 || value > 128.0) {
+        PyErr_SetString(PyExc_ValueError, "controlChange value must be in [0, 128]");
+        return nullptr;
+    }
+    Node& n = (*self->nodes)[id];
+    if (n.instrument == nullptr) {
+        PyErr_SetString(PyExc_RuntimeError, "STK instrument missing");
+        return nullptr;
+    }
+    try {
+        n.instrument->controlChange(number, value);
+    } catch (const stk::StkError& err) {
+        PyErr_SetString(PyExc_RuntimeError, err.what());
+        return nullptr;
+    }
+    Py_RETURN_NONE;
+}
 static PyObject* engine_env_level(Engine* self, PyObject* args) {
     int id = 0;
     if (!PyArg_ParseTuple(args, "i", &id)) {
@@ -1498,6 +1528,7 @@ static PyMethodDef engine_methods[] = {
     {"key_off", reinterpret_cast<PyCFunction>(engine_key_off), METH_VARARGS, nullptr},
     {"note_on", reinterpret_cast<PyCFunction>(engine_note_on), METH_VARARGS, nullptr},
     {"note_off", reinterpret_cast<PyCFunction>(engine_note_off), METH_VARARGS, nullptr},
+    {"control_change", reinterpret_cast<PyCFunction>(engine_control_change), METH_VARARGS, nullptr},
     {"env_level", reinterpret_cast<PyCFunction>(engine_env_level), METH_VARARGS, nullptr},
     {"set_pan", reinterpret_cast<PyCFunction>(engine_set_pan), METH_VARARGS, nullptr},
     {"get_pan", reinterpret_cast<PyCFunction>(engine_get_pan), METH_VARARGS, nullptr},
