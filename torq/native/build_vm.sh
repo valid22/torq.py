@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Build torq._vm (optional native sample clock).
+# Convenience wrapper: build torq._vm in-place (same objects as setuptools Extension).
+# Preferred install path: TORQ_NATIVE=1 pip install 'torqpy[native]'
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"

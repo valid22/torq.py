@@ -191,14 +191,14 @@ bottle >> room >> engine.Gain(0.28) >> engine.dac
 1. Copy the instrument’s `.h` / `.cpp` and transitive deps into `torq/native/stk/` (headers already include the common bases used by Clarinet/BlowBotl/Plucked/Brass/Saxofony).
 2. Add a `KIND_*`, construct `new stk::ThatInstr(...)` in `make_stk_instrument`, tick in `pull`.
 3. Expose a thin Python class subclassing `_StkInstrument` with `>>`, `.freq`, `noteOn`/`noteOff`, and `controlChange` when the STK model maps CCs.
-4. Rebuild with `bash torq/native/build_audio.sh`.
+4. Rebuild with `TORQ_NATIVE=1 pip install -e '.[native]'` (or `bash torq/native/build_audio.sh`).
 
 ### Pattern: wrap an STK effect
 
 1. Vendor the effect + deps (see `Effect.h`, `Delay.h` for `NRev`/`JCRev`/`PRCRev`; `Chorus` needs `DelayL` / `SineWave`).
 2. Add `KIND_*`, store `stk::Effect*`, tick with mono sum-of-inputs each sample, write stereo `lastOut`.
 3. Expose mix / effect-specific params on a thin Python `UGen` subclass.
-4. Rebuild with `bash torq/native/build_audio.sh`.
+4. Rebuild with `TORQ_NATIVE=1 pip install -e '.[native]'` (or `bash torq/native/build_audio.sh`).
 
 See [torq-ugen-roadmap.md](./torq-ugen-roadmap.md) for coverage goals.
 
@@ -233,8 +233,14 @@ engine.play_while(clock, until=...)
 
 ## Build
 
+Prefer a PyPI binary wheel (`pip install torqpy`) — release wheels ship `_vm` and `_audio`. From source / no matching wheel:
+
 ```bash
+TORQ_NATIVE=1 pip install 'torqpy[native]'
+# git checkout:
+TORQ_NATIVE=1 pip install -e '.[native]'
+# in-place helper (same objects):
 bash torq/native/build_audio.sh
 ```
 
-Needs `g++`, `python3-dev`, and `portaudio19-dev` (for live I/O). STK is vendored (no system STK package).
+Toolchain: C++17 compiler, Python headers, PortAudio (`portaudio19-dev` / `brew install portaudio`). STK is vendored (no system STK package).

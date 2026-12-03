@@ -22,12 +22,11 @@ try:
     from torq import _audio
 except ImportError as exc:
     raise ImportError(
-        "torq._audio is not built. The pure-Python wheel ships sources only;\n"
-        "build the optional native extension after install:\n"
-        "  bash \"$(python -c 'import torq, pathlib; "
-        "print(pathlib.Path(torq.__file__).parent / \"native\" / \"build_audio.sh\")')\"\n"
-        "Needs g++, python3-dev, and portaudio19-dev (for live I/O).\n"
-        "From a git checkout you can instead run: bash torq/native/build_audio.sh"
+        "torq._audio is not built. Install a platform wheel (pip install torqpy) "
+        "when available, or compile from source:\n"
+        "  TORQ_NATIVE=1 pip install 'torqpy[native]'\n"
+        "Needs a C++17 compiler, Python headers, and PortAudio.\n"
+        "From a git checkout you can also run: bash torq/native/build_audio.sh"
     ) from exc
 
 

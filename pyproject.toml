@@ -24,24 +24,31 @@ keywords = [
 classifiers = [
   "Development Status :: 3 - Alpha",
   "Intended Audience :: Developers",
-  "Operating System :: OS Independent",
+  "Operating System :: MacOS",
+  "Operating System :: Microsoft :: Windows",
+  "Operating System :: POSIX :: Linux",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3 :: Only",
   "Programming Language :: Python :: 3.10",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
+  "Programming Language :: C++",
   "Topic :: Multimedia :: Sound/Audio",
   "Topic :: Software Development :: Libraries",
 ]
 dependencies = []
 
 [project.optional-dependencies]
-# numpy helps some demo / analysis workflows; core package stays pure-stdlib.
-# mido enables CueSchedule live MIDI (MidoBackend) and SMF export (to_midi/save_midi).
-# Offline CueSchedule.events() needs nothing; export/live raise ImportError without mido.
+# ``[native]`` documents the native extension set (``torq._vm`` + ``torq._audio``).
+# PyPI binary wheels already ship both on supported platforms — plain
+# ``pip install torqpy`` is enough there. From an sdist / git checkout, pair the
+# extra with TORQ_NATIVE so setuptools compiles the Extension modules:
+#   TORQ_NATIVE=1 pip install 'torqpy[native]'
+# Toolchain: C++17 compiler, Python headers, PortAudio (headers + lib).
 dev = ["numpy", "build", "pytest"]
 midi = ["mido"]
+native = []
 
 [project.urls]
 Homepage = "https://github.com/valid22/torq.py"
@@ -49,11 +56,6 @@ Repository = "https://github.com/valid22/torq.py"
 Documentation = "https://github.com/valid22/torq.py#readme"
 Issues = "https://github.com/valid22/torq.py/issues"
 "Release notes" = "https://github.com/valid22/torq.py/releases"
-
-# First publish ships a pure-Python wheel. Optional native audio/VM extensions
-# are built after install from the included sources:
-#   bash "$(python -c 'import torq, pathlib; print(pathlib.Path(torq.__file__).parent / "native" / "build_audio.sh")')"
-# Needs: g++, python3-dev, portaudio19-dev (for live I/O). Offline render needs the same build.
 
 # include-package-data=false so MANIFEST.in can keep tests in the sdist
 # without also stuffing torq/tests into the wheel as package data.
@@ -73,3 +75,13 @@ torq = [
   "native/stk/include/*.h",
   "native/stk/src/*.cpp",
 ]
+
+# cibuildwheel defaults (workflow may override; see .github/workflows/publish.yml).
+[tool.cibuildwheel]
+build = "cp310-* cp311-* cp312-* cp313-*"
+skip = "pp* *musllinux*"
+environment = { TORQ_NATIVE = "1" }
+test-command = "python -c \"from torq import _vm, _audio; print('native ok', _vm, _audio)\""
+
+[tool.cibuildwheel.macos]
+before-all = "brew install portaudio"

@@ -8,10 +8,11 @@ Brand: **torq.py**. PyPI project: **torqpy**. Import: **`torq`**.
 
 ```bash
 pip install torqpy
-# timing / cues / SimClock / lab need no native build; audio needs a local build:
-bash "$(python -c 'import torq, pathlib; print(pathlib.Path(torq.__file__).parent / "native" / "build_audio.sh")')"
-# from a git checkout: pip install -e . && bash torq/native/build_audio.sh
-# needs: g++, python3-dev, portaudio19-dev
+# Binary wheels include _vm + _audio when available.
+# timing / cues / SimClock / lab need no native code.
+# From sdist / git (no matching wheel): compile both extensions:
+#   TORQ_NATIVE=1 pip install 'torqpy[native]'
+# toolchain: C++17 compiler, Python headers, PortAudio
 python3 -m unittest discover -s torq/tests
 ```
 

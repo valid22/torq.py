@@ -1,4 +1,5 @@
 # Publish torqpy to PyPI via Trusted Publishing (OIDC).
+# Builds an sdist plus platform wheels (_vm + _audio) with cibuildwheel.
 # Configure a pending publisher on PyPI with Workflow name: publish.yml
 # (Environment name blank — this workflow does not use a GitHub Environment.)
 name: Publish
@@ -12,8 +13,8 @@ permissions:
   contents: read
 
 jobs:
-  build:
-    name: Build sdist and wheel
+  build_sdist:
+    name: Build sdist
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -22,19 +23,108 @@ jobs:
         with:
           python-version: "3.x"
 
-      - name: Build distributions
+      - name: Build sdist
         run: |
           python -m pip install -U pip build
-          python -m build
+          # Pure-Python sdist (native sources included as package data).
+          python -m build --sdist
 
       - uses: actions/upload-artifact@v4
         with:
-          name: python-package-distributions
-          path: dist/
+          name: cibw-sdist
+          path: dist/*.tar.gz
+
+  build_wheels:
+    name: Build wheels on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # manylinux (ubuntu), macOS universal runners, Windows x86_64
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
+      - name: Install cibuildwheel
+        run: python -m pip install -U pip cibuildwheel
+
+      - name: Install PortAudio (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          PA_PREFIX="${GITHUB_WORKSPACE}/portaudio-prefix"
+          mkdir -p "$PA_PREFIX"
+          curl -fsSL -o pa.tgz \
+            https://github.com/PortAudio/portaudio/archive/refs/tags/v19.7.0.tar.gz
+          tar -xzf pa.tgz
+          cmake -S portaudio-19.7.0 -B pa-build \
+            -DCMAKE_INSTALL_PREFIX="$PA_PREFIX" \
+            -DPA_BUILD_SHARED=ON \
+            -DPA_BUILD_STATIC=OFF \
+            -DPA_USE_WMME=ON \
+            -DPA_USE_DS=ON \
+            -DPA_USE_WASAPI=ON
+          cmake --build pa-build --config Release --parallel
+          cmake --install pa-build --config Release
+          echo "PORTAUDIO_INCLUDE_DIR=${PA_PREFIX}/include" >> "$GITHUB_ENV"
+          # MSVC installs import libs under lib/ or lib/Release; DLLs under bin/
+          LIBDIR="${PA_PREFIX}/lib"
+          if [[ -d "${PA_PREFIX}/lib/Release" ]]; then LIBDIR="${PA_PREFIX}/lib/Release"; fi
+          echo "PORTAUDIO_LIBRARY_DIR=${LIBDIR}" >> "$GITHUB_ENV"
+          echo "${PA_PREFIX}/bin" >> "$GITHUB_PATH"
+          echo "PATH=${PA_PREFIX}/bin:${PATH}" >> "$GITHUB_ENV"
+
+      - name: Build wheels
+        env:
+          CIBW_BUILD: "cp310-* cp311-* cp312-* cp313-*"
+          CIBW_SKIP: "pp* *musllinux*"
+          CIBW_ENVIRONMENT: TORQ_NATIVE=1
+          CIBW_ENVIRONMENT_WINDOWS: TORQ_NATIVE=1 PORTAUDIO_INCLUDE_DIR=${{ env.PORTAUDIO_INCLUDE_DIR }} PORTAUDIO_LIBRARY_DIR=${{ env.PORTAUDIO_LIBRARY_DIR }}
+          # Prefer distro PortAudio; fall back to building v19.7.0 into /usr/local.
+          CIBW_BEFORE_ALL_LINUX: |
+            set -eux
+            if yum install -y portaudio-devel; then
+              exit 0
+            fi
+            if dnf install -y portaudio-devel; then
+              exit 0
+            fi
+            if command -v apt-get >/dev/null; then
+              apt-get update
+              apt-get install -y portaudio19-dev libportaudio2
+              exit 0
+            fi
+            yum install -y cmake gcc gcc-c++ make autoconf automake libtool || \
+              dnf install -y cmake gcc gcc-c++ make autoconf automake libtool
+            curl -fsSL -o /tmp/pa.tgz \
+              https://github.com/PortAudio/portaudio/archive/refs/tags/v19.7.0.tar.gz
+            tar -xzf /tmp/pa.tgz -C /tmp
+            cmake -S /tmp/portaudio-19.7.0 -B /tmp/pa-build -DCMAKE_INSTALL_PREFIX=/usr/local \
+              -DPA_BUILD_SHARED=ON -DPA_BUILD_STATIC=OFF
+            cmake --build /tmp/pa-build --parallel
+            cmake --install /tmp/pa-build
+            ldconfig || true
+          CIBW_BEFORE_ALL_MACOS: brew install portaudio
+          CIBW_BEFORE_BUILD_WINDOWS: pip install delvewheel
+          CIBW_REPAIR_WHEEL_COMMAND_WINDOWS: delvewheel repair -w {dest_dir} {wheel}
+          CIBW_TEST_COMMAND: python -c "from torq import _vm, _audio; print('native ok', _vm, _audio)"
+        run: python -m cibuildwheel --output-dir wheelhouse
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cibw-wheels-${{ matrix.os }}
+          path: wheelhouse/*.whl
 
   publish:
     name: Publish to PyPI
-    needs: build
+    # Release-only: workflow_dispatch builds wheels/sdist for verification without uploading.
+    if: github.event_name == 'release'
+    needs: [build_sdist, build_wheels]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -42,8 +132,12 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: python-package-distributions
-          path: dist/
+          pattern: cibw-*
+          path: dist
+          merge-multiple: true
+
+      - name: List distributions
+        run: ls -la dist/
 
       - name: Publish package distributions to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1

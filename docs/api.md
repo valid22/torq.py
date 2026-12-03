@@ -156,7 +156,7 @@ See [torq-cues.md](./torq-cues.md).
 from torq.audio import AudioEngine, write_wav, has_output_device
 ```
 
-Requires built `torq._audio` (`bash torq/native/build_audio.sh`).
+Requires built `torq._audio` (PyPI binary wheel, or `TORQ_NATIVE=1 pip install 'torqpy[native]'`).
 
 ### `AudioEngine(sample_rate=48000, channels=1|2)`
 
