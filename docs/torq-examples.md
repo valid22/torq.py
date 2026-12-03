@@ -277,7 +277,9 @@ Full guide: [torq-sim.md](./torq-sim.md).
 
 ## Lab protocol — stimulus inside a DAQ window
 
-junnu opens a 100 ms mic window; Laddu’s meow is the timed stimulus inside it. Full guide: [torq-lab.md](./torq-lab.md).
+junnu opens a 100 ms mic window; Laddu’s meow is the timed stimulus inside it,
+with a planned mic inject so the stub buffer is reproducible. Full guide:
+[torq-lab.md](./torq-lab.md).
 
 ```python
 from torq import Clock, ms
@@ -294,16 +296,17 @@ proto = (
         payload={"who": "Laddu", "line": "ttl0"},
         advance=False,
     )
+    .inject({"mic": 0.75}, at=30 * ms, window="adc")
     .wait(100 * ms)
     .mark("done")
 )
 
-timeline = proto.plan()          # offline, no hardware
+timeline = proto.plan()          # offline, no hardware (includes inject)
 clock = Clock()
 driver = StubDriver(lines=("ttl0",))
 daq = StubDAQ(sample_rate=1000)
 timeline, fired = proto.run(clock, driver=driver, daq=daq)
-# driver raises/lowers ttl0 with the meow; daq.records[0] holds SampleRecord
+# driver raises/lowers ttl0 with the meow; daq.records[0].by_channel["mic"][30] == 0.75
 ```
 
 ## Lab session — three meow trials

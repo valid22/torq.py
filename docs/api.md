@@ -100,13 +100,14 @@ Shreds may be generators (`yield dur` or `yield ~dur`) or `async def` driven by 
 | --- | --- |
 | `Stimulus` | Timed onset + duration (+ payload) |
 | `Window` | DAQ acquisition interval (channels, optional rate) |
-| `Protocol` | Builder: `.stimulus` / `.window` / `.wait` / `.isi` / `.mark` / `.times` / `.extend` |
-| `Protocol.plan()` | Deterministic offline `Timeline` (no hardware) |
-| `Protocol.play()` / `.run(clock, arm=True)` | Spork edges on the logical clock; optional arm/disarm |
+| `Protocol` | Builder: `.stimulus` / `.window` / `.inject` / `.wait` / `.isi` / `.mark` / `.times` / `.extend` |
+| `Protocol.inject(values, *, at=None, window=None, advance=False)` | Schedule a DAQ inject edge (channel→float map or float sequence) |
+| `Protocol.plan()` | Deterministic offline `Timeline` (no hardware; includes `inject`) |
+| `Protocol.play()` / `.run(clock, arm=True)` | Spork edges on the logical clock; optional arm/disarm; plays injects into `daq` |
 | `Session(protocol, isi=…)` / `.run(clock, trials=N, arm=True)` | N sequential trials on one clock; arm once; reset stubs between trials |
 | `TrialResult` / `Session.as_dict()` / `.to_jsonable()` / `.to_json()` | JSON-safe per-trial / session snapshots (rational `Time`/`Dur` strings) |
-| `Timeline` / `TimelineEvent` | Sorted edges (`window_open` → `stimulus_on` → `mark` → `stimulus_off` → `window_close`); `.as_dict()` / `.to_json()` |
-| `dumps_timeline` / `loads_timeline` | Stdlib JSON round-trip for plan timelines |
+| `Timeline` / `TimelineEvent` | Sorted edges (`window_open` → `stimulus_on` → `mark` → `inject` → `stimulus_off` → `window_close`); `.as_dict()` / `.to_json()` |
+| `dumps_timeline` / `loads_timeline` | Stdlib JSON round-trip for plan timelines (inject payload included) |
 | `StimulusDriver` / `DAQDevice` | Base hardware interfaces (no-op defaults) |
 | `StubDriver` / `StubDAQ` | Recording stubs — lines, arm/disarm, inject, marks |
 | `SampleRecord` | Closed DAQ window (`samples`, `by_channel`, in-window `marks`); JSON-safe `.as_dict()` |

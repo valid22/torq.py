@@ -194,6 +194,7 @@ class TimelineTest(unittest.TestCase):
         events = [
             TimelineEvent(_zero(), "window_close", "w"),
             TimelineEvent(_zero(), "stimulus_on", "s"),
+            TimelineEvent(_zero(), "inject", "w", payload={"mic": 1.0}),
             TimelineEvent(_zero(), "mark", "m"),
             TimelineEvent(_zero(), "stimulus_off", "s"),
             TimelineEvent(_zero(), "window_open", "w"),
@@ -201,7 +202,14 @@ class TimelineTest(unittest.TestCase):
         timeline = Timeline(events, duration=Dur(0))
         self.assertEqual(
             [e.kind for e in timeline.events],
-            ["window_open", "stimulus_on", "mark", "stimulus_off", "window_close"],
+            [
+                "window_open",
+                "stimulus_on",
+                "mark",
+                "inject",
+                "stimulus_off",
+                "window_close",
+            ],
         )
 
 
@@ -218,6 +226,7 @@ class TimelineJsonTest(unittest.TestCase):
                 payload={"who": "Laddu"},
                 advance=False,
             )
+            .inject({"mic": 0.75}, at=30 * ms, window="adc")
             .wait(100 * ms)
             .mark("done")
         )
@@ -227,6 +236,10 @@ class TimelineJsonTest(unittest.TestCase):
         restored = loads_timeline(text)
         self.assertEqual(restored, planned)
         self.assertEqual(loads_timeline(planned.as_dict()), planned)
+        injects = restored.of_kind("inject")
+        self.assertEqual(len(injects), 1)
+        self.assertEqual(injects[0].name, "adc")
+        self.assertEqual(injects[0].payload, {"mic": 0.75})
 
     def test_non_json_payload_raises(self):
         event = TimelineEvent(_zero(), "mark", "x", payload=object())
@@ -234,6 +247,135 @@ class TimelineJsonTest(unittest.TestCase):
             event.as_dict()
         with self.assertRaises(TypeError):
             Timeline([event]).as_dict()
+
+
+class ProtocolInjectTest(unittest.TestCase):
+    def test_plan_includes_inject_edge(self):
+        proto = (
+            Protocol("meow-trial")
+            .window("adc", duration=100 * ms, channels=("mic",), rate=1000, advance=False)
+            .stimulus(
+                "meow",
+                duration=20 * ms,
+                onset=25 * ms,
+                payload={"who": "Laddu"},
+                advance=False,
+            )
+            .inject({"mic": 0.5}, at=40 * ms, window="adc")
+            .wait(100 * ms)
+        )
+        timeline = proto.plan()
+        self.assertEqual(
+            [(e.time, e.kind, e.name, e.payload) for e in timeline.events],
+            [
+                (_zero(), "window_open", "adc", None),
+                (_zero() + 25 * ms, "stimulus_on", "meow", {"who": "Laddu"}),
+                (_zero() + 40 * ms, "inject", "adc", {"mic": 0.5}),
+                (_zero() + 45 * ms, "stimulus_off", "meow", {"who": "Laddu"}),
+                (_zero() + 100 * ms, "window_close", "adc", None),
+            ],
+        )
+        self.assertEqual(proto.injects, ((40 * ms, {"mic": 0.5}, "adc"),))
+        self.assertEqual(proto.plan(), proto.plan())
+
+    def test_run_applies_inject_like_hand_baseline(self):
+        def planned_run():
+            proto = (
+                Protocol("meow-trial")
+                .window(
+                    "adc",
+                    duration=10 * ms,
+                    channels=("mic", "force"),
+                    rate=1000,
+                    advance=False,
+                )
+                .inject({"mic": 0.5, "force": -1.0}, at=4 * ms, window="adc")
+                .inject([0.25, 2.0], at=5 * ms, window="adc")
+                .wait(10 * ms)
+            )
+            daq = StubDAQ(sample_rate=1000)
+            proto.run(Clock(), daq=daq)
+            return daq.records[0]
+
+        def hand_baseline():
+            daq = StubDAQ(sample_rate=1000)
+            win = Window(
+                "adc", 0 * ms, 10 * ms, channels=("mic", "force"), rate=1000
+            )
+            daq.arm()
+            daq.window_open(win, _zero())
+            daq.inject(_zero() + 4 * ms, {"mic": 0.5, "force": -1.0}, window="adc")
+            daq.inject(_zero() + 5 * ms, [0.25, 2.0], window="adc")
+            daq.window_close(win, _zero() + 10 * ms)
+            daq.disarm()
+            return daq.records[0]
+
+        planned = planned_run()
+        hand = hand_baseline()
+        self.assertEqual(planned.by_channel, hand.by_channel)
+        self.assertEqual(planned.samples, hand.samples)
+        self.assertEqual(planned.as_dict(), hand.as_dict())
+
+    def test_named_inject_outside_window_raises(self):
+        proto = (
+            Protocol("late")
+            .window("adc", duration=10 * ms, channels=("mic",), advance=False)
+            .inject({"mic": 1.0}, at=20 * ms, window="adc")
+            .wait(25 * ms)
+        )
+        with self.assertRaises(KeyError):
+            proto.run(Clock(), daq=StubDAQ(sample_rate=1000))
+
+    def test_session_trials_deterministic_with_inject(self):
+        proto = (
+            Protocol("meow-trial")
+            .window("adc", duration=100 * ms, channels=("mic",), rate=1000, advance=False)
+            .stimulus(
+                "meow",
+                duration=20 * ms,
+                onset=25 * ms,
+                payload={"who": "Laddu"},
+                advance=False,
+            )
+            .inject({"mic": 0.8}, at=30 * ms, window="adc")
+            .wait(100 * ms)
+        )
+
+        def once():
+            clock = Clock()
+            daq = StubDAQ(sample_rate=1000)
+            session = Session(proto, isi=25 * ms, name="junnu-inject")
+            session.run(clock, trials=3, daq=daq)
+            return (
+                session.as_dict(),
+                [rec.by_channel["mic"][30] for rec in daq.records],
+            )
+
+        first, peaks = once()
+        self.assertEqual(peaks, [0.8, 0.8, 0.8])
+        self.assertEqual(once(), (first, peaks))
+        self.assertEqual(
+            [e["kind"] for e in first["trials"][0]["timeline"]["events"] if e["kind"] == "inject"],
+            ["inject"],
+        )
+
+    def test_inject_extend_and_illegal(self):
+        base = (
+            Protocol("a")
+            .window("adc", duration=10 * ms, channels=("mic",), advance=False)
+            .inject({"mic": 1.0}, at=5 * ms, window="adc")
+            .wait(10 * ms)
+        )
+        block = base.times(2)
+        self.assertEqual(len(block.injects), 2)
+        self.assertEqual(block.injects[1][0], 15 * ms)
+
+        with self.assertRaises(TypeError):
+            Protocol("x").inject(object())
+        with self.assertRaises(TypeError):
+            Protocol("x").inject({"mic": 1.0}, at=-ms)
+        with self.assertRaises(TypeError):
+            Protocol("x").inject({"mic": 1.0}, window="")
 
 
 class DriverInterfaceTest(unittest.TestCase):

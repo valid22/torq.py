@@ -4,9 +4,10 @@ Scientific-instrument helpers on the same logical clock as musical shreds.
 `Stimulus`, `Window`, `Protocol`, and `Session` live in `torq.lab` (also
 re-exported from `torq`). Hardware backends implement `StimulusDriver` /
 `DAQDevice`; the shipping stubs record edges for dry-run. `Protocol.plan()`
-always builds a deterministic offline `Timeline` with no devices. `Session`
-repeats a template protocol across N trials on one clock. Timeline and
-session snapshots are JSON-safe via `as_dict` / `to_json` (stdlib `json`).
+always builds a deterministic offline `Timeline` with no devices — including
+scheduled `inject` edges. `Session` repeats a template protocol across N
+trials on one clock. Timeline and session snapshots are JSON-safe via
+`as_dict` / `to_json` (stdlib `json`).
 
 ## Imports
 
@@ -26,21 +27,23 @@ from torq.lab import (
 | --- | --- |
 | `Stimulus` | Named onset + duration (+ optional payload) |
 | `Window` | DAQ acquisition interval (channels, optional rate) |
-| `Protocol` | Sequence builder — cursor, waits/ISIs, marks, `times`/`extend` |
+| `Protocol` | Sequence builder — cursor, waits/ISIs, marks, `inject`, `times`/`extend` |
 | `Session` | N sequential trials of a template protocol + optional inter-trial `isi` |
 | `TrialResult` | Per-trial timeline, fired edges, stub log/record slices |
-| `Timeline` | Sorted offline edges: open/on/mark/off/close; `as_dict` / `to_json` |
+| `Timeline` | Sorted offline edges: open/on/mark/inject/off/close; `as_dict` / `to_json` |
 | `dumps_timeline` / `loads_timeline` | Stdlib JSON round-trip for plan timelines |
 | `StimulusDriver` / `DAQDevice` | Base interfaces — subclass for real TTL/ADC |
 | `StubDriver` / `StubDAQ` | Recording stubs — lines, arm/disarm, inject, `SampleRecord` |
 
 Same wake rules as shreds: rational `Time`/`Dur`, no wall sleep. At one instant,
-edges sort `window_open` → `stimulus_on` → `mark` → `stimulus_off` → `window_close`
-so an acquisition window can bracket a stimulus cleanly.
+edges sort `window_open` → `stimulus_on` → `mark` → `inject` → `stimulus_off` →
+`window_close` so an acquisition window can bracket a stimulus (and a planned
+inject lands while the window is still open).
 
 ## junnu’s trial — plan without hardware
 
-junnu wants a 100 ms mic window with Laddu’s 20 ms meow inside it:
+junnu wants a 100 ms mic window with Laddu’s 20 ms meow inside it, plus a
+planned mic inject so the stub buffer is reproducible offline:
 
 ```python
 proto = (
@@ -54,22 +57,24 @@ proto = (
         payload={"who": "Laddu"},
         advance=False,
     )
+    .inject({"mic": 0.75}, at=30 * ms, window="adc")
     .wait(100 * ms)
     .mark("done")
 )
 
 timeline = proto.plan()   # pure data — no clock, no devices
-# ready@0, window_open@0, stimulus_on@25ms, stimulus_off@45ms,
-# window_close@100ms, done@100ms
+# ready@0, window_open@0, stimulus_on@25ms, inject@30ms,
+# stimulus_off@45ms, window_close@100ms, done@100ms
 
 # junnu saves the plan; Laddu reloads it later — same edges
 text = dumps_timeline(timeline)
 assert loads_timeline(text) == timeline
 ```
 
-`onset=` / `start=` place events relative to the protocol origin. Default
-placement uses the write cursor. `advance=False` keeps overlapping steps from
-pushing the cursor past a longer sibling.
+`onset=` / `start=` / `at=` place events relative to the protocol origin.
+Default placement uses the write cursor. `advance=False` keeps overlapping
+steps from pushing the cursor past a longer sibling (injects default to
+`advance=False` — they are point events).
 
 ## Run on the clock with stubs
 
@@ -185,6 +190,29 @@ driver.pulse("ttl0", when=clock.now)
 ```
 
 ### DAQ configure, inject, records
+
+Schedule injects on the protocol so offline plans and stub runs stay
+reproducible — no hand-driving the DAQ during `window_open`:
+
+```python
+proto = (
+    Protocol("meow-trial")
+    .window("adc", duration=100 * ms, channels=("mic",), rate=1000, advance=False)
+    .inject({"mic": 0.5}, at=40 * ms, window="adc")
+    .wait(100 * ms)
+)
+timeline, fired = proto.run(Clock(), daq=StubDAQ(sample_rate=1000))
+# timeline.of_kind("inject") carries the channel→float payload
+# daq.records[0].by_channel["mic"][40] == 0.5
+```
+
+`Protocol.inject(values, *, at=None, window=None, advance=False)` records an
+`inject` timeline edge. During `run` / `Session`, an attached DAQ receives
+`daq.inject(when, values, window=...)`. Without a DAQ the timeline still
+contains the edge. Named-window injects before open / after close raise on
+`StubDAQ` (`KeyError`); `window=None` targets every currently open window
+(and is a no-op write when none are open — the ops trail still records the
+call). You can still call `StubDAQ.inject` by hand after `window_open`:
 
 ```python
 daq = StubDAQ(sample_rate=1000)

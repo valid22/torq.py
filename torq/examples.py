@@ -238,6 +238,7 @@ def run_lab_protocol(clock):
             payload={"who": "Laddu", "line": "ttl0"},
             advance=False,
         )
+        .inject({"mic": 0.75}, at=30 * ms, window="adc")
         .wait(100 * ms)
         .mark("done")
     )
@@ -251,6 +252,7 @@ def run_lab_protocol(clock):
         "ttl0": driver.get_line("ttl0"),
         "samples": len(daq.buffers["adc"][0]["samples"]),
         "marks": list(daq.records[0].marks),
+        "mic_peak": daq.records[0].by_channel["mic"][30],
         "now": clock.now,
     }
 
