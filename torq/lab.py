@@ -6,14 +6,17 @@ is optional: subclass ``StimulusDriver`` / ``DAQDevice`` (or use the recording
 ``StubDriver`` / ``StubDAQ``). ``Protocol.plan()`` always builds a deterministic
 offline ``Timeline`` with no devices — including scheduled ``inject`` edges.
 ``Session`` repeats a template protocol across N trials on one clock, indexing
-per-trial stubs without wiping prior DAQ ``records``. Timelines and sessions
-export through JSON-safe ``as_dict`` / ``to_json`` helpers (stdlib ``json`` only).
+per-trial stubs without wiping prior DAQ ``records``. Optional ``shuffle`` and
+``isi_jitter`` make trial order and inter-trial gaps deterministic from a seed.
+Timelines and sessions export through JSON-safe ``as_dict`` / ``to_json``
+helpers (stdlib ``json`` only).
 """
 
 from __future__ import annotations
 
 import json
 import math
+import random
 from fractions import Fraction
 
 from torq.context import current_clock
@@ -1028,16 +1031,112 @@ class Protocol:
         )
 
 
+def _as_seed(value, what="seed"):
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise TypeError(f"{what} must be an int or None")
+    return value
+
+
+def _parse_isi_jitter(value):
+    """Normalize ``isi_jitter`` to ``None``, a ``Dur``, or ``(Dur, Dur)``.
+
+    A single ``Dur`` is a fixed add-on to base ``isi``. A ``(lo, hi)`` pair
+    (both ``Dur``) is sampled uniformly per gap. Both ends must be
+    non-negative and ``lo <= hi``.
+    """
+    if value is None:
+        return None
+    if isinstance(value, Dur):
+        if value.seconds < 0:
+            raise TypeError("isi_jitter cannot be negative")
+        return value
+    if isinstance(value, tuple) and len(value) == 2:
+        lo = _as_dur(value[0], "set isi_jitter lo")
+        hi = _as_dur(value[1], "set isi_jitter hi")
+        if lo.seconds < 0 or hi.seconds < 0:
+            raise TypeError("isi_jitter bounds cannot be negative")
+        if lo > hi:
+            raise ValueError("isi_jitter lo must be <= hi")
+        return (lo, hi)
+    raise TypeError("isi_jitter must be a Dur, (lo, hi) Dur pair, or None")
+
+
+def _encode_isi_jitter(value):
+    if value is None:
+        return None
+    if isinstance(value, Dur):
+        return _encode_time_or_dur(value)
+    return [_encode_time_or_dur(value[0]), _encode_time_or_dur(value[1])]
+
+
+def _sample_isi_jitter(rng, jitter):
+    """Draw one jitter ``Dur`` (fixed or uniform in ``[lo, hi]``)."""
+    if jitter is None:
+        return Dur(0)
+    if isinstance(jitter, Dur):
+        return jitter
+    lo, hi = jitter
+    if lo == hi:
+        return lo
+    # Fraction(float) is bit-exact for the Random stream → deterministic Dur.
+    u = Fraction(rng.random())
+    return Dur(lo.seconds + (hi.seconds - lo.seconds) * u)
+
+
 class TrialResult:
-    """One trial from ``Session.run``: timeline, fired edges, and stub slices."""
+    """One trial from ``Session.run``: timeline, fired edges, and stub slices.
 
-    __slots__ = ("index", "origin", "timeline", "fired", "driver_log", "records")
+    ``index`` is the execution position (0..N-1). ``planned_index`` is the
+    pre-shuffle trial slot (equals ``index`` when ``shuffle=False``).
+    ``isi`` is the effective inter-trial interval *before* this trial
+    (``Dur(0)`` for the first execution).
+    """
 
-    def __init__(self, index, origin, timeline, fired, driver_log=(), records=()):
+    __slots__ = (
+        "index",
+        "planned_index",
+        "origin",
+        "isi",
+        "timeline",
+        "fired",
+        "driver_log",
+        "records",
+    )
+
+    def __init__(
+        self,
+        index,
+        origin,
+        timeline,
+        fired,
+        driver_log=(),
+        records=(),
+        *,
+        planned_index=None,
+        isi=None,
+    ):
         if isinstance(index, bool) or not isinstance(index, int) or index < 0:
             raise ValueError("trial index must be a non-negative integer")
+        if planned_index is None:
+            planned_index = index
+        if (
+            isinstance(planned_index, bool)
+            or not isinstance(planned_index, int)
+            or planned_index < 0
+        ):
+            raise ValueError("planned_index must be a non-negative integer")
+        if isi is None:
+            isi = Dur(0)
+        else:
+            isi = _as_dur(isi, "set trial isi")
+        if isi.seconds < 0:
+            raise TypeError("trial isi cannot be negative")
         self.index = index
+        self.planned_index = planned_index
         self.origin = _as_time(origin, "set trial origin")
+        self.isi = isi
         self.timeline = timeline
         self.fired = tuple(fired)
         self.driver_log = tuple(driver_log)
@@ -1047,7 +1146,9 @@ class TrialResult:
         """JSON-safe snapshot (rational times; nested timeline / record dicts)."""
         return {
             "index": self.index,
+            "planned_index": self.planned_index,
             "origin": _encode_time_or_dur(self.origin),
+            "isi": _encode_time_or_dur(self.isi),
             "timeline": self.timeline.as_dict(),
             "fired": [event.as_dict() for event in self.fired],
             "driver_log": _jsonable(self.driver_log, what="driver_log"),
@@ -1071,7 +1172,8 @@ class TrialResult:
 
     def __repr__(self):
         return (
-            f"TrialResult(index={self.index}, origin={self.origin!r}, "
+            f"TrialResult(index={self.index}, planned_index={self.planned_index}, "
+            f"origin={self.origin!r}, isi={self.isi!r}, "
             f"events={len(self.fired)}, records={len(self.records)})"
         )
 
@@ -1089,6 +1191,13 @@ class Session:
     ``driver.reset()`` / ``daq.reset()`` so TTL lines and open windows clear,
     but prior ``records`` / ``log`` entries stay (Session indexes the new
     slice per trial).
+
+    ``run(..., shuffle=False, seed=None, isi_jitter=None)`` optionally reorders
+    the planned trial index list and/or adds a jitter ``Dur`` (fixed or
+    ``(lo, hi)`` uniform) to base ``isi`` between trials — never before the
+    first. RNG defaults: ``seed=0`` when ``shuffle`` or range jitter needs a
+    stream (document / recover via ``as_dict``). Same seed → same order and
+    jitter sequence.
     """
 
     def __init__(self, protocol, *, isi=None, name=""):
@@ -1106,16 +1215,44 @@ class Session:
         self.isi = isi
         self.name = name if name else protocol.name
         self._trials = []
+        self._shuffle = False
+        self._seed = None
+        self._isi_jitter = None
+        self._order = []
 
     @property
     def trials(self):
         return tuple(self._trials)
+
+    @property
+    def order(self):
+        """Planned trial indices in execution order from the last ``run``."""
+        return tuple(self._order)
+
+    @property
+    def shuffle(self):
+        """Whether the last ``run`` requested shuffle."""
+        return self._shuffle
+
+    @property
+    def seed(self):
+        """Seed used for the last ``run`` (``None`` if RNG was unused)."""
+        return self._seed
+
+    @property
+    def isi_jitter(self):
+        """Jitter spec from the last ``run`` (``None``, ``Dur``, or ``(lo, hi)``)."""
+        return self._isi_jitter
 
     def as_dict(self):
         """JSON-safe session snapshot (rational ``isi``; trial ``as_dict`` rows)."""
         return {
             "name": self.name,
             "isi": _encode_time_or_dur(self.isi),
+            "shuffle": self._shuffle,
+            "seed": self._seed,
+            "isi_jitter": _encode_isi_jitter(self._isi_jitter),
+            "order": list(self._order),
             "trials": [trial.as_dict() for trial in self._trials],
         }
 
@@ -1127,26 +1264,70 @@ class Session:
         """Serialize with stdlib ``json.dumps`` (JSON-safe ``as_dict``)."""
         return json.dumps(self.as_dict(), **kwargs)
 
-    def run(self, clock, *, trials=1, driver=None, daq=None, arm=True):
+    def run(
+        self,
+        clock,
+        *,
+        trials=1,
+        driver=None,
+        daq=None,
+        arm=True,
+        shuffle=False,
+        seed=None,
+        isi_jitter=None,
+    ):
         """Run the template protocol ``trials`` times on ``clock``.
 
-        Each trial's origin is ``clock.now`` at its start. After trial 0, an
-        optional ``isi`` is advanced and stubs are ``reset()`` before the next
-        trial. Returns ``self`` (read ``.trials`` / ``.as_dict()`` / ``.to_json()``).
+        Each trial's origin is ``clock.now`` at its start. After the first
+        executed trial, ``isi + jitter`` is advanced and stubs are ``reset()``
+        before the next. ``shuffle=True`` reorders planned indices
+        ``0..trials-1`` with ``random.Random(seed)`` (``seed`` defaults to
+        ``0`` when a stream is needed). ``isi_jitter`` is a fixed ``Dur`` or
+        ``(lo, hi)`` pair added to base ``isi`` between trials only.
+
+        Returns ``self`` (read ``.trials`` / ``.order`` / ``.as_dict()`` /
+        ``.to_json()``).
         """
         if isinstance(trials, bool) or not isinstance(trials, int) or trials < 1:
             raise ValueError("trial count must be a positive integer")
+        if not isinstance(shuffle, bool):
+            raise TypeError("shuffle must be a bool")
+        seed = _as_seed(seed, "seed")
+        jitter = _parse_isi_jitter(isi_jitter)
+        needs_rng = shuffle or (isinstance(jitter, tuple) and jitter[0] != jitter[1])
+        if needs_rng:
+            if seed is None:
+                seed = 0
+            rng = random.Random(seed)
+        else:
+            rng = None
+            # Preserve an explicit seed in the snapshot even when unused.
+            # Leave None when the caller omitted it and no stream was needed.
+
+        order = list(range(trials))
+        if shuffle:
+            rng.shuffle(order)
+
         self._trials = []
+        self._shuffle = shuffle
+        self._seed = seed
+        self._isi_jitter = jitter
+        self._order = list(order)
+
         if arm:
             if driver is not None:
                 driver.arm()
             if daq is not None:
                 daq.arm()
         try:
-            for index in range(trials):
-                if index > 0:
-                    if self.isi.seconds > 0:
-                        clock.advance(self.isi)
+            for exec_index, planned_index in enumerate(order):
+                effective_isi = Dur(0)
+                if exec_index > 0:
+                    effective_isi = self.isi + _sample_isi_jitter(rng, jitter)
+                    if effective_isi.seconds < 0:
+                        raise TypeError("effective isi cannot be negative")
+                    if effective_isi.seconds > 0:
+                        clock.advance(effective_isi)
                     if driver is not None:
                         driver.reset()
                     if daq is not None:
@@ -1177,12 +1358,14 @@ class Session:
                     records = tuple(daq.records[rec_start:])
                 self._trials.append(
                     TrialResult(
-                        index,
+                        exec_index,
                         origin,
                         timeline,
                         fired,
                         driver_log=driver_log,
                         records=records,
+                        planned_index=planned_index,
+                        isi=effective_isi,
                     )
                 )
         finally:

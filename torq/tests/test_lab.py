@@ -3,7 +3,7 @@
 import json
 import unittest
 
-from torq import Clock, Time, ms, second
+from torq import Clock, Dur, Time, ms, second
 from torq.lab import (
     DAQDevice,
     Protocol,
@@ -568,6 +568,162 @@ class SessionTest(unittest.TestCase):
             Session("not-a-protocol")
         with self.assertRaises(TypeError):
             Session(Protocol("x"), isi=-ms)
+
+    def test_default_order_and_zero_isi_on_first_trial(self):
+        proto = _meow_trial()
+        session = Session(proto, isi=50 * ms)
+        session.run(Clock(), trials=3, driver=StubDriver(lines=("ttl0",)), daq=StubDAQ())
+        self.assertEqual(session.order, (0, 1, 2))
+        self.assertFalse(session.shuffle)
+        self.assertIsNone(session.seed)
+        self.assertIsNone(session.isi_jitter)
+        self.assertEqual(
+            [t.planned_index for t in session.trials],
+            [0, 1, 2],
+        )
+        self.assertEqual(session.trials[0].isi, Dur(0))
+        self.assertEqual(session.trials[1].isi, 50 * ms)
+        self.assertEqual(session.trials[2].isi, 50 * ms)
+        payload = session.as_dict()
+        self.assertEqual(payload["order"], [0, 1, 2])
+        self.assertEqual(payload["shuffle"], False)
+        self.assertIsNone(payload["seed"])
+        self.assertIsNone(payload["isi_jitter"])
+        self.assertEqual(payload["trials"][0]["isi"], "0")
+        self.assertEqual(payload["trials"][0]["planned_index"], 0)
+
+    def test_shuffle_same_seed_same_order(self):
+        def once(seed):
+            proto = _meow_trial()
+            session = Session(proto, isi=10 * ms)
+            session.run(
+                Clock(),
+                trials=5,
+                driver=StubDriver(lines=("ttl0",)),
+                daq=StubDAQ(),
+                shuffle=True,
+                seed=seed,
+            )
+            return session.order, [t.planned_index for t in session.trials], session.to_json(
+                sort_keys=True, separators=(",", ":")
+            )
+
+        a_order, a_planned, a_json = once(7)
+        b_order, b_planned, b_json = once(7)
+        c_order, _, _ = once(8)
+        self.assertEqual(a_order, b_order)
+        self.assertEqual(a_planned, b_planned)
+        self.assertEqual(a_json, b_json)
+        self.assertEqual(sorted(a_order), [0, 1, 2, 3, 4])
+        self.assertNotEqual(a_order, (0, 1, 2, 3, 4))
+        self.assertNotEqual(a_order, c_order)
+
+    def test_shuffle_default_seed_zero(self):
+        session = Session(_meow_trial(), isi=ms)
+        session.run(
+            Clock(),
+            trials=4,
+            driver=StubDriver(lines=("ttl0",)),
+            daq=StubDAQ(),
+            shuffle=True,
+        )
+        explicit = Session(_meow_trial(), isi=ms)
+        explicit.run(
+            Clock(),
+            trials=4,
+            driver=StubDriver(lines=("ttl0",)),
+            daq=StubDAQ(),
+            shuffle=True,
+            seed=0,
+        )
+        self.assertEqual(session.seed, 0)
+        self.assertEqual(session.order, explicit.order)
+
+    def test_fixed_isi_jitter(self):
+        proto = _meow_trial()
+        session = Session(proto, isi=50 * ms)
+        session.run(
+            Clock(),
+            trials=3,
+            driver=StubDriver(lines=("ttl0",)),
+            daq=StubDAQ(),
+            isi_jitter=10 * ms,
+        )
+        self.assertEqual(session.isi_jitter, 10 * ms)
+        self.assertIsNone(session.seed)  # fixed Dur needs no RNG
+        self.assertEqual(session.trials[0].isi, Dur(0))
+        self.assertEqual(session.trials[1].isi, 60 * ms)
+        self.assertEqual(session.trials[2].isi, 60 * ms)
+        # origin advances by trial duration (100ms) + effective isi
+        self.assertEqual(session.trials[0].origin, _zero())
+        self.assertEqual(session.trials[1].origin, _zero() + 160 * ms)
+        self.assertEqual(session.trials[2].origin, _zero() + 320 * ms)
+        self.assertEqual(session.as_dict()["isi_jitter"], "1/100")
+
+    def test_range_isi_jitter_deterministic(self):
+        def once(seed):
+            session = Session(_meow_trial(), isi=40 * ms)
+            session.run(
+                Clock(),
+                trials=4,
+                driver=StubDriver(lines=("ttl0",)),
+                daq=StubDAQ(),
+                isi_jitter=(5 * ms, 15 * ms),
+                seed=seed,
+            )
+            return (
+                [t.isi for t in session.trials],
+                [t.origin for t in session.trials],
+                session.as_dict(),
+            )
+
+        a_isis, a_origins, a_dict = once(3)
+        b_isis, b_origins, b_dict = once(3)
+        c_isis, _, _ = once(4)
+        self.assertEqual(a_isis, b_isis)
+        self.assertEqual(a_origins, b_origins)
+        self.assertEqual(a_dict, b_dict)
+        self.assertEqual(a_isis[0].seconds, 0)
+        for isi in a_isis[1:]:
+            self.assertGreaterEqual(isi, 45 * ms)  # 40 + 5
+            self.assertLessEqual(isi, 55 * ms)  # 40 + 15
+        self.assertNotEqual(a_isis, c_isis)
+        self.assertEqual(a_dict["isi_jitter"], ["1/200", "3/200"])
+        self.assertEqual(a_dict["seed"], 3)
+
+    def test_shuffle_and_jitter_share_seed_stream(self):
+        def once(seed):
+            session = Session(_meow_trial(), isi=20 * ms)
+            session.run(
+                Clock(),
+                trials=5,
+                driver=StubDriver(lines=("ttl0",)),
+                daq=StubDAQ(),
+                shuffle=True,
+                isi_jitter=(ms, 10 * ms),
+                seed=seed,
+            )
+            return session.order, [t.isi for t in session.trials], session.to_json(
+                sort_keys=True
+            )
+
+        self.assertEqual(once(11), once(11))
+        order_a, isis_a, _ = once(11)
+        order_b, isis_b, _ = once(12)
+        self.assertTrue(order_a != order_b or isis_a != isis_b)
+
+    def test_illegal_shuffle_jitter_args(self):
+        session = Session(Protocol("x").stimulus("a", duration=ms))
+        with self.assertRaises(TypeError):
+            session.run(Clock(), trials=2, shuffle="yes")
+        with self.assertRaises(TypeError):
+            session.run(Clock(), trials=2, seed=1.5)
+        with self.assertRaises(TypeError):
+            session.run(Clock(), trials=2, isi_jitter=-ms)
+        with self.assertRaises(ValueError):
+            session.run(Clock(), trials=2, isi_jitter=(10 * ms, ms))
+        with self.assertRaises(TypeError):
+            session.run(Clock(), trials=2, isi_jitter=(ms, "nope"))
 
 
 if __name__ == "__main__":

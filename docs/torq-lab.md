@@ -41,8 +41,9 @@ re-exported from `torq`). Hardware backends implement `StimulusDriver` /
 `DAQDevice`; the shipping stubs record edges for dry-run. `Protocol.plan()`
 always builds a deterministic offline `Timeline` with no devices — including
 scheduled `inject` edges. `Session` repeats a template protocol across N
-trials on one clock. Timeline and session snapshots are JSON-safe via
-`as_dict` / `to_json` (stdlib `json`).
+trials on one clock, with optional deterministic trial **shuffle** and
+**ISI jitter**. Timeline and session snapshots are JSON-safe via `as_dict` /
+`to_json` (stdlib `json`).
 
 ## Imports
 
@@ -63,8 +64,8 @@ from torq.lab import (
 | `Stimulus` | Named onset + duration (+ optional payload) |
 | `Window` | DAQ acquisition interval (channels, optional rate) |
 | `Protocol` | Sequence builder — cursor, waits/ISIs, marks, `inject`, `times`/`extend` |
-| `Session` | N sequential trials of a template protocol + optional inter-trial `isi` |
-| `TrialResult` | Per-trial timeline, fired edges, stub log/record slices |
+| `Session` | N sequential trials + optional `isi`, `shuffle`, `isi_jitter` |
+| `TrialResult` | Per-trial timeline, fired edges, `planned_index`, effective `isi` |
 | `Timeline` | Sorted offline edges: open/on/mark/inject/off/close; `as_dict` / `to_json` |
 | `dumps_timeline` / `loads_timeline` | Stdlib JSON round-trip for plan timelines |
 | `StimulusDriver` / `DAQDevice` | Base interfaces — subclass for real TTL/ADC |
@@ -181,6 +182,32 @@ session.run(clock, trials=3, driver=driver, daq=daq)
 session and disarms in a `finally` — same idea as `Protocol.run`, without
 nested arm/disarm per trial. Pass `arm=False` to manage hardware yourself.
 
+### Shuffle and ISI jitter
+
+junnu shuffles planned trial indices and jittered ISIs so Laddu cannot
+anticipate the next gap — same `seed` → same order and jitter sequence
+(`seed` defaults to `0` when a stream is needed):
+
+```python
+session = Session(proto, isi=50 * ms, name="junnu-shuffled")
+session.run(
+    clock,
+    trials=5,
+    driver=driver,
+    daq=daq,
+    shuffle=True,
+    seed=7,
+    isi_jitter=(5 * ms, 20 * ms),  # or a fixed Dur, e.g. 10 * ms
+)
+# session.order — planned indices in execution order
+# trial.planned_index / trial.isi — recovered from session.to_json() too
+# shuffle=False, isi_jitter=None (defaults): identity order; base isi only
+```
+
+Jitter is added to base `isi` **between** trials only (never before the
+first). Fixed `Dur` jitter needs no RNG; a `(lo, hi)` pair draws uniformly
+with `random.Random(seed)`.
+
 ## JSON-safe export
 
 `Time` / `Dur` encode as **rational strings** (`"0"`, `"1/40"` for 25 ms) —
@@ -193,8 +220,8 @@ stringify).
 | --- | --- |
 | `TimelineEvent.as_dict()` / `Timeline.as_dict()` | Nested JSON-safe dict (no live `ref`) |
 | `Timeline.to_json()` / `dumps_timeline` / `loads_timeline` | Stdlib round-trip for plan timelines |
-| `TrialResult.as_dict()` / `.to_jsonable()` / `.to_json()` | Per-trial snapshot |
-| `Session.as_dict()` / `.to_jsonable()` / `.to_json()` | Full multi-trial snapshot |
+| `TrialResult.as_dict()` / `.to_jsonable()` / `.to_json()` | Per-trial snapshot (`planned_index`, effective `isi`) |
+| `Session.as_dict()` / `.to_jsonable()` / `.to_json()` | Full multi-trial snapshot (`order`, `shuffle`, `seed`, `isi_jitter`) |
 | `SampleRecord.as_dict()` | Rational start/end/mark times; list channels |
 
 ```python
