@@ -177,6 +177,56 @@ class CueScheduleTest(unittest.TestCase):
             ],
         )
 
+    def test_poly_aftertouch_and_alias(self):
+        clock = Clock()
+        stub = StubBackend()
+        cues = CueSchedule(clock, backend=stub)
+
+        def junnu_presses_one_key():
+            cues.note_on(0, 60, 100)
+            cues.note_on(0, 64, 90)
+            yield 100 * ms
+            # junnu presses a single key after note_on
+            cues.poly_aftertouch(0, 60, 50)
+            yield 100 * ms
+            cues.polyphonic_aftertouch(0, 60, 110)  # alias, same kind
+            cues.poly_aftertouch(0, 64, 40)  # other key stays independent
+            yield 100 * ms
+            cues.note_off(0, 60)
+            cues.note_off(0, 64)
+
+        clock.spork(junnu_presses_one_key())
+        clock.run()
+
+        events = cues.events()
+        self.assertEqual(
+            [(e.kind, e.channel, e.note, e.value, e.time) for e in events],
+            [
+                ("note_on", 0, 60, None, _zero()),
+                ("note_on", 0, 64, None, _zero()),
+                ("poly_aftertouch", 0, 60, 50, _zero() + 100 * ms),
+                ("poly_aftertouch", 0, 60, 110, _zero() + 200 * ms),
+                ("poly_aftertouch", 0, 64, 40, _zero() + 200 * ms),
+                ("note_off", 0, 60, None, _zero() + 300 * ms),
+                ("note_off", 0, 64, None, _zero() + 300 * ms),
+            ],
+        )
+        self.assertEqual(stub.last_poly_aftertouch(0, 60), 110)
+        self.assertEqual(stub.last_poly_aftertouch(0, 64), 40)
+        self.assertIsNone(stub.last_poly_aftertouch(0, 67))
+        self.assertEqual(
+            stub.sent,
+            [
+                ("note_on", 0, 60, 100),
+                ("note_on", 0, 64, 90),
+                ("poly_aftertouch", 0, 60, 50),
+                ("poly_aftertouch", 0, 60, 110),
+                ("poly_aftertouch", 0, 64, 40),
+                ("note_off", 0, 60, 0),
+                ("note_off", 0, 64, 0),
+            ],
+        )
+
     def test_uses_current_clock_when_unbound(self):
         clock = Clock()
         cues = CueSchedule()
@@ -226,6 +276,14 @@ class CueScheduleTest(unittest.TestCase):
             cues.aftertouch(16, 0)
         with self.assertRaises(ValueError):
             cues.channel_pressure(0, -1)
+        with self.assertRaises(ValueError):
+            cues.poly_aftertouch(0, 60, 128)
+        with self.assertRaises(ValueError):
+            cues.poly_aftertouch(0, 128, 0)
+        with self.assertRaises(ValueError):
+            cues.poly_aftertouch(16, 60, 0)
+        with self.assertRaises(ValueError):
+            cues.polyphonic_aftertouch(0, 60, -1)
         with self.assertRaises(TypeError):
             cues.note_off("ch", 60)
 
@@ -289,8 +347,9 @@ class CueScheduleTest(unittest.TestCase):
         backend.pitch_bend(0, 0)
         backend.pitch_bend(0, 16383)
         backend.aftertouch(0, 77)
+        backend.poly_aftertouch(0, 60, 55)
         backend.dmx(0, ((1, 10),))
-        self.assertEqual(len(port.send.call_args_list), 8)
+        self.assertEqual(len(port.send.call_args_list), 9)
         msgs = [call.args[0] for call in port.send.call_args_list]
         self.assertEqual(msgs[0].type, "note_on")
         self.assertEqual(msgs[1].type, "note_off")
@@ -303,8 +362,11 @@ class CueScheduleTest(unittest.TestCase):
         self.assertEqual(msgs[6].pitch, 8191)
         self.assertEqual(msgs[7].type, "aftertouch")
         self.assertEqual(msgs[7].value, 77)
+        self.assertEqual(msgs[8].type, "polytouch")
+        self.assertEqual(msgs[8].note, 60)
+        self.assertEqual(msgs[8].value, 55)
         self.assertIsInstance(msgs[0], mido.Message)
-        self.assertEqual(len(backend.sent), 8)
+        self.assertEqual(len(backend.sent), 9)
 
     def test_stub_dmx_frame_merges_partial_updates(self):
         stub = StubBackend()
@@ -344,6 +406,7 @@ class CueScheduleTest(unittest.TestCase):
         cues.program_change(0, 3)
         cues.pitch_bend(0, 7000)
         cues.aftertouch(0, 55)
+        cues.poly_aftertouch(0, 60, 44)
         cues.dmx(0, {1: 128})
         self.assertEqual(a.sent, b.sent)
         self.assertEqual(a.sent[0], ("note_on", 0, 60, 100))
@@ -351,6 +414,8 @@ class CueScheduleTest(unittest.TestCase):
         self.assertEqual(b.last_bend(0), 7000)
         self.assertEqual(a.last_aftertouch(0), 55)
         self.assertEqual(b.last_aftertouch(0), 55)
+        self.assertEqual(a.last_poly_aftertouch(0, 60), 44)
+        self.assertEqual(b.last_poly_aftertouch(0, 60), 44)
         self.assertEqual(a.level(0, 1), 128)
         self.assertEqual(b.level(0, 1), 128)
         with self.assertRaises(ValueError):
@@ -427,6 +492,7 @@ class CueScheduleTest(unittest.TestCase):
             yield 250 * ms
             cues.pitch_bend(0, 9000)
             cues.aftertouch(0, 72)  # junnu presses while the note holds
+            cues.poly_aftertouch(0, 60, 88)  # then leans on that one key
             yield 250 * ms
             cues.note_off(0, 60)
             cues.cc(0, 1, 64)
@@ -477,6 +543,11 @@ class CueScheduleTest(unittest.TestCase):
                 sec_to_ticks((_zero() + 250 * ms).seconds),
                 "aftertouch",
                 {"value": 72},
+            ),
+            (
+                sec_to_ticks((_zero() + 250 * ms).seconds),
+                "polytouch",
+                {"note": 60, "value": 88},
             ),
             (
                 sec_to_ticks((_zero() + 500 * ms).seconds),

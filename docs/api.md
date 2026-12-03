@@ -135,12 +135,14 @@ Cue stamps ride Torque’s logical clock (shreds + `yield` / `await (~d)`). Offl
 | `.pitch_bend(ch, value)` | Pitch bend (0–16383; center 8192) |
 | `.aftertouch(ch, value)` | Channel aftertouch / pressure (0–127); kind `aftertouch` |
 | `.channel_pressure(ch, value)` | Alias for `.aftertouch` |
+| `.poly_aftertouch(ch, note, value)` | Polyphonic (per-note) aftertouch (0–127); kind `poly_aftertouch` |
+| `.polyphonic_aftertouch(ch, note, value)` | Alias for `.poly_aftertouch` |
 | `.dmx(universe, channels)` | DMX channel set (`dict` or `(ch, val)` pairs; ch 1–512, val 0–255) |
 | `.events()` | Offline list sorted by time, then insertion |
 | `.to_midi(ticks_per_beat=480, tempo=500_000, type=0, …)` | Build `mido.MidiFile` from MIDI kinds (requires `mido`; **skips DMX**) |
 | `.save_midi(path, …)` | Write SMF; returns skipped DMX count |
 | `.clear()` | Drop recorded events |
-| `StubBackend` | Dry-run sink: `sent` log, `active_notes()`, `last_program` / `last_bend` / `last_aftertouch`, DMX `frame` / `level` / `blackout` |
+| `StubBackend` | Dry-run sink: `sent` log, `active_notes()`, `last_program` / `last_bend` / `last_aftertouch` / `last_poly_aftertouch`, DMX `frame` / `level` / `blackout` |
 | `MidoBackend` | Optional live MIDI via `mido` (`list_outputs`, `virtual=`, `record=`, `panic`, context manager) |
 | `CompositeBackend(*backends)` | Fan-out to several sinks (e.g. mido + DMX stub) |
 | `has_mido()` | True when optional `mido` can be imported (live + SMF export) |
