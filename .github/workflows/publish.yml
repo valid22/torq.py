@@ -73,12 +73,25 @@ jobs:
             -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
             -DPA_BUILD_SHARED=OFF \
             -DPA_BUILD_STATIC=ON \
+            -DPA_LIBNAME_ADD_SUFFIX=OFF \
             -DPA_USE_WMME=ON \
             -DPA_USE_DS=ON \
             -DPA_USE_WASAPI=ON
           cmake --build pa-build --config Release --parallel
           cmake --install pa-build --config Release
           test -f "${PA_PREFIX}/include/portaudio.h"
+          # MSVC may still install portaudio_static_x64.lib; normalize a
+          # portaudio.lib alias and require at least one portaudio*.lib.
+          shopt -s nullglob
+          PA_LIBS=( "${PA_PREFIX}/lib"/portaudio*.lib "${PA_PREFIX}/lib/Release"/portaudio*.lib )
+          if [[ ${#PA_LIBS[@]} -eq 0 ]]; then
+            echo "No portaudio*.lib under ${PA_PREFIX}/lib" >&2
+            find "$PA_PREFIX" -type f -print >&2 || true
+            exit 1
+          fi
+          if [[ ! -f "${PA_PREFIX}/lib/portaudio.lib" ]]; then
+            cp "${PA_LIBS[0]}" "${PA_PREFIX}/lib/portaudio.lib"
+          fi
           ls -la "${PA_PREFIX}/include"
           ls -la "${PA_PREFIX}/lib" || true
           ls -la "${PA_PREFIX}/lib/Release" || true
