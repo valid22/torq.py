@@ -92,7 +92,7 @@ write_wav("beep.wav", buf, engine.sample_rate)
 | **Ergonomics** | `with clock:`, `now`, `wait`, `~d`, `t ^ d`, `Pat` / `p["x-x-"]`, `@shred` | Context-local clock; patterns; unary `+` spork |
 | **Audio / synth** | `torq.audio.AudioEngine` | In-process UGens + embedded STK (Clarinet…Saxofony, NRev, JCRev, PRCRev, Chorus) on torq.py’s sample clock; offline WAV; optional PortAudio |
 | **MIDI / DMX cues** | `torq.cues.CueSchedule` | Note/CC/program/bend/aftertouch/DMX stamps; deterministic `events()`; SMF/`MidiFile` export via `to_midi`/`save_midi` (optional `mido`; DMX skipped); stub frames / `mido` / composite live sinks |
-| **Sim ticks** | `SimClock(dt)` | Fixed-timestep `step` / accumulator `frame` + `reset` / `clear_hooks` / `lerp`; replay-stable |
+| **Sim ticks** | `SimClock(dt)` | Fixed-timestep `step` / accumulator `frame` + `pause` / `timescale` / `reset` / `clear_hooks` / `lerp`; replay-stable |
 | **Lab protocols** | `torq.lab.Protocol` / `Session` | Stimuli, DAQ windows, multi-trial sessions; JSON-safe Timeline/session export; stubs |
 
 
@@ -157,6 +157,10 @@ def laddu_draw():
     x = sim.lerp(0, 10) # uses alpha when t omitted
 
 sim.frame(sim.dt / 2)
+sim.pause()             # junnu freezes the chase; Laddu inspects alpha
+sim.frame(sim.dt)       # no-op while paused
+sim.resume()
+sim.timescale = 2.0     # frame banks elapsed * 2; step ignores timescale
 sim.reset()             # replay from origin; hooks stay, shreds clear
 sim.off_render(laddu_draw)  # Laddu unsubscribes draw before a second scene
 sim.clear_hooks()       # drop remaining update/render hooks
@@ -201,7 +205,7 @@ session.run(Clock(), trials=3, driver=StubDriver(lines=("ttl0",)), daq=StubDAQ()
 | [docs/api.md](docs/api.md) | Public API surface |
 | [docs/strongly-timed-python.md](docs/strongly-timed-python.md) | Timing model & type rules |
 | [docs/torq-examples.md](docs/torq-examples.md) | Copy-paste timing snippets |
-| [docs/torq-sim.md](docs/torq-sim.md) | SimClock step / frame / reset / clear hooks / lerp |
+| [docs/torq-sim.md](docs/torq-sim.md) | SimClock step / frame / pause / timescale / reset / clear hooks / lerp |
 | [docs/torq-cues.md](docs/torq-cues.md) | MIDI / DMX cue schedules |
 | [docs/torq-lab.md](docs/torq-lab.md) | Stimuli, DAQ windows, protocols, multi-trial sessions |
 | [docs/torq-audio.md](docs/torq-audio.md) | UGens, stereo, live, STK |

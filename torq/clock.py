@@ -8,8 +8,10 @@ is not asyncio. The handoff never sleeps on the wall clock.
 
 import contextvars
 import inspect
+import math
 import queue
 import threading
+from fractions import Fraction
 
 from torq.context import clock_scope, current_clock, push_clock, reset_clock
 from torq.types import Dur, Time, minute as _minute, ms as _ms, second as _second
@@ -310,12 +312,16 @@ class SimClock(Clock):
     hooks run in registration order.
 
     ``frame(elapsed)`` is the classic accumulator loop on logical time:
-    bank ``elapsed``, drain as many fixed updates as fit, then fire
-    ``on_render`` once with interpolation ``alpha``. ``reset()`` returns
-    to the origin for replay (hooks stay; pending shreds clear).
-    ``clear_hooks`` / ``off_step`` / ``off_render`` drop registrations
-    without building a new clock. ``lerp(a, b)`` blends with ``alpha``
-    when ``t`` is omitted. No wall clock.
+    bank ``elapsed * timescale``, drain as many fixed updates as fit, then
+    fire ``on_render`` once with interpolation ``alpha``. ``pause`` /
+    ``resume`` (and ``paused``) freeze ``step`` / ``frame`` / ``run_ticks``
+    as no-ops; ``paused`` wins over ``timescale``. ``timescale`` (default
+    ``1.0``, must be ``>= 0``) scales only ``frame``; ``0`` freezes
+    ``frame`` like pause while ``step`` still advances. ``reset()`` returns
+    to the origin for replay (hooks stay; pending shreds clear; pause /
+    timescale unchanged). ``clear_hooks`` / ``off_step`` / ``off_render``
+    drop registrations without building a new clock. ``lerp(a, b)`` blends
+    with ``alpha`` when ``t`` is omitted. No wall clock.
 
     Hooks see the current clock via contextvars, so ``now()`` / ``spork``
     work inside them.
@@ -333,6 +339,8 @@ class SimClock(Clock):
         self._render_hooks = []
         self._acc = Dur(0)
         self._stepping = False
+        self._paused = False
+        self._timescale = Fraction(1)
 
     @property
     def dt(self):
@@ -354,6 +362,44 @@ class SimClock(Clock):
         """Blend factor in ``[0, 1)``: ``accumulator / dt`` for render interpolation."""
         return self._acc / self._dt
 
+    @property
+    def paused(self):
+        """When ``True``, ``step`` / ``frame`` / ``run_ticks`` are no-ops."""
+        return self._paused
+
+    @paused.setter
+    def paused(self, value):
+        if not isinstance(value, bool):
+            raise TypeError("paused must be a bool")
+        self._guard_hook_mutation("set paused on")
+        self._paused = value
+
+    def pause(self):
+        """Freeze advancement: ``step`` / ``frame`` / ``run_ticks`` become no-ops."""
+        self._guard_hook_mutation("pause")
+        self._paused = True
+
+    def resume(self):
+        """Clear the pause freeze so ``step`` / ``frame`` advance again."""
+        self._guard_hook_mutation("resume")
+        self._paused = False
+
+    @property
+    def timescale(self):
+        """Scale factor for ``frame(elapsed)`` only (default ``1.0``). ``step`` ignores it."""
+        return float(self._timescale)
+
+    @timescale.setter
+    def timescale(self, value):
+        if isinstance(value, bool) or not isinstance(value, (int, float, Fraction)):
+            raise TypeError("timescale must be a number")
+        if isinstance(value, float) and not math.isfinite(value):
+            raise ValueError("timescale must be finite")
+        scale = value if isinstance(value, Fraction) else Fraction(value)
+        if scale < 0:
+            raise ValueError("timescale must be non-negative")
+        self._guard_hook_mutation("set timescale on")
+        self._timescale = scale
     def on_step(self, fn=None):
         """Register a fixed-update hook, or use as ``@sim.on_step``.
 
@@ -445,6 +491,7 @@ class SimClock(Clock):
         way a fresh clock starts empty. Registered ``on_step`` /
         ``on_update`` / ``on_render`` hooks stay registered — use
         ``clear_hooks`` / ``off_step`` / ``off_render`` to drop them.
+        ``paused`` and ``timescale`` are left unchanged.
         """
         self._guard_hook_mutation("reset")
         self._now = Time(0)
@@ -466,7 +513,11 @@ class SimClock(Clock):
         return a + (b - a) * t
 
     def step(self, n=1):
-        """Advance ``n`` fixed timesteps, running shreds then step hooks each tick."""
+        """Advance ``n`` fixed timesteps, running shreds then step hooks each tick.
+
+        While ``paused``, this is a no-op and returns ``0``. Ignores
+        ``timescale`` (``step`` is already in sim units).
+        """
         if isinstance(n, bool) or not isinstance(n, int):
             raise TypeError("step count must be an int")
         if n < 0:
@@ -475,7 +526,7 @@ class SimClock(Clock):
             raise TypeError("cannot step the sim clock from a shred")
         if self._stepping or self._driving:
             raise RuntimeError("sim step re-entered")
-        if n == 0:
+        if self._paused or n == 0:
             return 0
 
         self._stepping = True
@@ -491,16 +542,19 @@ class SimClock(Clock):
         return self.step(n)
 
     def frame(self, elapsed, *, max_steps=None):
-        """Accumulate ``elapsed`` and run the dual update/render cadence.
+        """Accumulate ``elapsed * timescale`` and run the dual update/render cadence.
 
-        1. Add non-negative ``elapsed`` to the accumulator.
-        2. While ``accumulator >= dt`` (and under ``max_steps``): one fixed
+        1. If ``paused`` or ``timescale == 0``: no-op (``now`` / tick /
+           accumulator unchanged; hooks skipped); return ``0``.
+        2. Add non-negative ``elapsed * timescale`` to the accumulator.
+        3. While ``accumulator >= dt`` (and under ``max_steps``): one fixed
            tick (shreds, then ``on_step`` / ``on_update``), subtract ``dt``.
-        3. Fire ``on_render`` hooks once with leftover ``alpha``.
+        4. Fire ``on_render`` hooks once with leftover ``alpha``.
 
         Returns how many fixed steps ran this frame. ``max_steps`` caps
         substeps per frame; leftover time stays in the accumulator so the
-        next ``frame`` can catch up. Does not sleep on the wall clock.
+        next ``frame`` can catch up. ``paused`` wins over ``timescale``.
+        Does not sleep on the wall clock.
         """
         if not isinstance(elapsed, Dur):
             raise TypeError("frame elapsed must be a Dur")
@@ -515,10 +569,12 @@ class SimClock(Clock):
             raise TypeError("cannot frame the sim clock from a shred")
         if self._stepping or self._driving:
             raise RuntimeError("sim frame re-entered")
+        if self._paused or self._timescale == 0:
+            return 0
 
         self._stepping = True
         try:
-            self._acc = self._acc + elapsed
+            self._acc = self._acc + (elapsed * self._timescale)
             steps = 0
             while self._acc >= self._dt:
                 if max_steps is not None and steps >= max_steps:
@@ -554,7 +610,8 @@ class SimClock(Clock):
     def __repr__(self):
         return (
             f"SimClock(now={self._now}, tick={self._tick}, "
-            f"dt={self._dt}, acc={self._acc}, sample_rate={self.sample_rate})"
+            f"dt={self._dt}, acc={self._acc}, paused={self._paused}, "
+            f"timescale={float(self._timescale)}, sample_rate={self.sample_rate})"
         )
 
 
