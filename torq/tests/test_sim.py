@@ -797,3 +797,132 @@ class SimClockTest(unittest.TestCase):
 
         with self.assertRaisesRegex(RuntimeError, "resume"):
             sim5.step(1)
+
+    def test_set_dt_retunes_step_advance(self):
+        # junnu retunes tick size mid-chase; Laddu's hook count matches new dt.
+        sim = SimClock(100 * ms)
+        updates = []
+
+        @sim.on_update
+        def laddu_count():
+            updates.append((sim.tick, sim.now, sim.dt))
+
+        sim.step(1)
+        self.assertEqual(sim.now, _zero() + 100 * ms)
+        self.assertEqual(sim.tick, 1)
+
+        sim.set_dt(50 * ms)
+        self.assertEqual(sim.dt, 50 * ms)
+        sim.step(1)
+        self.assertEqual(sim.now, _zero() + 150 * ms)
+        self.assertEqual(sim.tick, 2)
+        self.assertEqual(
+            updates,
+            [
+                (1, _zero() + 100 * ms, 100 * ms),
+                (2, _zero() + 150 * ms, 50 * ms),
+            ],
+        )
+
+    def test_dt_setter_alias_and_frame_uses_new_quantum(self):
+        sim = SimClock(100 * ms)
+        updates = []
+
+        @sim.on_update
+        def laddu_count():
+            updates.append(sim.tick)
+
+        sim.frame(150 * ms)  # one tick @ 100ms, residual 50ms
+        self.assertEqual(sim.tick, 1)
+        self.assertEqual(sim.accumulator, 50 * ms)
+        self.assertEqual(sim.alpha, Fraction(1, 2))
+
+        sim.dt = 25 * ms  # keep residual; next frame can drain it
+        self.assertEqual(sim.dt, 25 * ms)
+        self.assertEqual(sim.accumulator, 50 * ms)
+        self.assertEqual(sim.alpha, Fraction(2, 1))  # residual >= new dt
+
+        steps = sim.frame(0 * ms)  # drain leftover under new quantum
+        self.assertEqual(steps, 2)
+        self.assertEqual(sim.tick, 3)
+        self.assertEqual(sim.now, _zero() + 100 * ms + 50 * ms)
+        self.assertEqual(sim.accumulator, Dur(0))
+        self.assertEqual(updates, [1, 2, 3])
+
+    def test_set_dt_keeps_residual_across_shrink_and_grow(self):
+        sim = SimClock(100 * ms)
+        sim.frame(75 * ms)
+        self.assertEqual(sim.tick, 0)
+        self.assertEqual(sim.accumulator, 75 * ms)
+
+        sim.set_dt(200 * ms)  # residual stays; not enough for a tick yet
+        self.assertEqual(sim.accumulator, 75 * ms)
+        self.assertEqual(sim.frame(0 * ms), 0)
+        self.assertEqual(sim.tick, 0)
+
+        sim.set_dt(50 * ms)  # residual now covers one tick
+        self.assertEqual(sim.frame(0 * ms), 1)
+        self.assertEqual(sim.tick, 1)
+        self.assertEqual(sim.accumulator, 25 * ms)
+        self.assertEqual(sim.now, _zero() + 50 * ms)
+
+    def test_reset_preserves_dt(self):
+        sim = SimClock(100 * ms)
+        sim.set_dt(40 * ms)
+        sim.step(2)
+        sim.reset()
+        self.assertEqual(sim.dt, 40 * ms)
+        self.assertEqual(sim.tick, 0)
+        self.assertEqual(sim.now, Time(0))
+        sim.step(1)
+        self.assertEqual(sim.now, _zero() + 40 * ms)
+
+    def test_illegal_set_dt(self):
+        sim = SimClock(second)
+        with self.assertRaisesRegex(TypeError, "dt"):
+            sim.set_dt(1)
+        with self.assertRaisesRegex(ValueError, "positive"):
+            sim.set_dt(0 * second)
+        with self.assertRaisesRegex(ValueError, "positive"):
+            sim.dt = -second
+
+    def test_set_dt_illegal_from_shred_or_reentry(self):
+        sim = SimClock(second)
+
+        def from_shred():
+            sim.set_dt(50 * ms)
+            if False:
+                yield second
+
+        sim.spork(from_shred())
+        with self.assertRaisesRegex(TypeError, "set dt"):
+            sim.run()
+
+        sim2 = SimClock(second)
+
+        def from_shred_assign():
+            sim2.dt = 50 * ms
+            if False:
+                yield second
+
+        sim2.spork(from_shred_assign())
+        with self.assertRaisesRegex(TypeError, "set dt"):
+            sim2.run()
+
+        sim3 = SimClock(second)
+
+        @sim3.on_update
+        def bad_set_dt():
+            sim3.set_dt(10 * ms)
+
+        with self.assertRaisesRegex(RuntimeError, "set dt"):
+            sim3.step(1)
+
+        sim4 = SimClock(second)
+
+        @sim4.on_render
+        def bad_assign():
+            sim4.dt = 10 * ms
+
+        with self.assertRaisesRegex(RuntimeError, "set dt"):
+            sim4.frame(0 * second)

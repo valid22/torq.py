@@ -56,10 +56,10 @@ Subclass of `Clock` for games / animation-style ticks. Same shred wake order; ad
 | Member | Meaning |
 | --- | --- |
 | `SimClock(dt, sample_rate=48000)` | `dt` must be a positive `Dur` |
-| `.dt` | Fixed timestep |
-| `.tick` | Completed steps (`now == tick * dt` when only `step` drives) |
+| `.dt` / `.set_dt(dur)` | Fixed timestep; writable — retunes later `step` / `frame` ticks (keeps accumulator residual) |
+| `.tick` | Completed steps (with constant `dt`, `now == tick * dt` under `step`) |
 | `.accumulator` | Leftover `Dur` toward the next fixed step (`frame` only) |
-| `.alpha` | `accumulator / dt` in `[0, 1)` for render interpolation |
+| `.alpha` | `accumulator / dt` (usually `[0, 1)`; may be `>= 1` after `set_dt`) |
 | `.on_step(fn)` / `@sim.on_step` | Fixed-update hook; after shreds at the new tick time |
 | `.on_update(fn)` / `@sim.on_update` | Alias for `on_step` (game-loop naming) |
 | `.on_render(fn)` / `@sim.on_render` | Render hook; once per `frame` after updates (not on bare `step`) |
@@ -68,13 +68,13 @@ Subclass of `Clock` for games / animation-style ticks. Same shred wake order; ad
 | `.off_render(fn)` | Unregister one render hook; silent no-op if absent |
 | `.paused` / `.pause()` / `.resume()` | Freeze `step` / `frame` / `run_ticks` as no-ops |
 | `.timescale` | Scale `frame(elapsed)` only (default `1.0`, `>= 0`); `step` ignores it; `0` freezes `frame` |
-| `.step(n=1)` / `.run_ticks(n)` | Advance `n` fixed steps (shreds, then update hooks, each tick); no-op while paused |
+| `.step(n=1)` / `.run_ticks(n)` | Advance `n` fixed steps by current `dt` (shreds, then update hooks); no-op while paused |
 | `.frame(elapsed, *, max_steps=None)` | Bank `elapsed * timescale`, drain fixed updates, then render once; no-op while paused or `timescale == 0` |
-| `.reset()` | Back to origin: `now`/`tick`/accumulator cleared; hooks stay; pending shreds drop; pause/timescale unchanged |
+| `.reset()` | Back to origin: `now`/`tick`/accumulator cleared; hooks stay; pending shreds drop; pause/timescale/`dt` unchanged |
 | `.lerp(a, b, t=None)` | `a + (b - a) * t`; omit `t` to use this clock’s `alpha` |
 | `lerp(a, b, t=None)` | Module helper; omit `t` to use current `SimClock.alpha` |
 
-At each fixed boundary: shreds at that `now` (creation order), then update hooks (registration order). `frame` banks a non-negative `elapsed * timescale`, runs as many ticks as fit (optionally capped by `max_steps`; leftover stays in the accumulator), then fires render hooks once. `paused` freezes `step`/`frame`/`run_ticks`; `paused` wins over `timescale`. Replay-stable for the same sporks, hooks, and `step`/`frame` sequence. Hooks bind the current clock so `now()` / `spork` work. `reset` keeps hooks and pause/timescale; `clear_hooks` / `off_*` drop registrations (same shred/re-entry guards as `reset`, including pause/timescale mutation). No audio required.
+At each fixed boundary: shreds at that `now` (creation order), then update hooks (registration order). Each tick advances `now` by the current `dt`. `frame` banks a non-negative `elapsed * timescale`, runs as many ticks as fit (optionally capped by `max_steps`; leftover stays in the accumulator), then fires render hooks once. `set_dt` / assigning `.dt` retunes the quantum and keeps the accumulator residual (same shred/re-entry guards as `reset` / `pause` / `clear_hooks`; reject non-positive). `paused` freezes `step`/`frame`/`run_ticks`; `paused` wins over `timescale`. Replay-stable for the same sporks, hooks, and `step`/`frame` sequence. Hooks bind the current clock so `now()` / `spork` work. `reset` keeps hooks, pause/timescale, and `dt`; `clear_hooks` / `off_*` drop registrations. No audio required.
 
 ### Ergonomics (`torq.ergo` / re-exported)
 
@@ -199,7 +199,7 @@ Sources (oscs, Noise, STK instruments) do not accept audio inputs. STK effects (
 
 - [strongly-timed-python.md](./strongly-timed-python.md) — semantics (includes `SimClock`)
 - [torq-examples.md](./torq-examples.md) — timing snippets
-- [torq-sim.md](./torq-sim.md) — `SimClock` step / frame / pause / timescale / reset / clear hooks / lerp
+- [torq-sim.md](./torq-sim.md) — `SimClock` step / frame / set_dt / pause / timescale / reset / clear hooks / lerp
 - [torq-cues.md](./torq-cues.md) — MIDI / DMX cue schedules
 - [torq-lab.md](./torq-lab.md) — stimuli / DAQ windows / protocols
 - [torq-audio.md](./torq-audio.md) — audio / STK / live

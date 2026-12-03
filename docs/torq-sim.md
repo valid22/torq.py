@@ -1,4 +1,4 @@
-# Sim ticks — fixed `dt`, frames, pause, timescale, reset, clear hooks, lerp
+# Sim ticks — fixed `dt`, frames, `set_dt`, pause, timescale, reset, clear hooks, lerp
 
 ## Use case: pause a game loop
 
@@ -53,6 +53,7 @@ from torq import SimClock, Dur, Time, second, ms, spork, now, lerp
 | Piece | Role |
 | --- | --- |
 | `SimClock(dt)` | Fixed positive `Dur` timestep |
+| `set_dt(dur)` / `.dt = …` | Retune the fixed quantum; keeps accumulator residual |
 | `step(n)` / `run_ticks(n)` | Advance `n` fixed ticks (shreds, then update hooks) |
 | `frame(elapsed)` | Accumulator: bank `elapsed * timescale`, drain updates, then one render with `alpha` |
 | `pause()` / `resume()` / `paused` | Freeze `step` / `frame` / `run_ticks` as no-ops |
@@ -60,8 +61,8 @@ from torq import SimClock, Dur, Time, second, ms, spork, now, lerp
 | `on_step` / `on_update` | Fixed-update hooks (aliases; registration order) |
 | `on_render` | Once per `frame` after updates (not on bare `step`) |
 | `clear_hooks` / `off_step` / `off_render` | Drop all or one hook; silent no-op if missing |
-| `accumulator` / `alpha` | Leftover `Dur` and blend factor in `[0, 1)` |
-| `reset()` | Back to origin for a replay loop; hooks stay, shreds clear; pause/timescale unchanged |
+| `accumulator` / `alpha` | Leftover `Dur` and blend factor (usually `[0, 1)`) |
+| `reset()` | Back to origin for a replay loop; hooks stay, shreds clear; pause/timescale/`dt` unchanged |
 | `lerp(a, b, t=None)` | `a + (b - a) * t`; omit `t` to use current `alpha` |
 
 At each fixed boundary: shreds due at that `now` run first (creation order),
@@ -92,9 +93,41 @@ sim.step(3)
 # now == 3 * dt, tick == 3
 ```
 
-`step(n)` drives `now` to `(tick + n) * dt` from the origin, so timing does
-not accumulate error. Prefer `step` when you want the tick counter and hook
-phase; ordinary `run` / `advance` still work.
+Each `step` advances `now` by the current `dt`. With a constant `dt` from
+the origin, `now` stays `tick * dt`, so timing does not accumulate error.
+Prefer `step` when you want the tick counter and hook phase; ordinary
+`run` / `advance` still work.
+
+## `set_dt` — retune the fixed quantum
+
+junnu retunes tick size mid-chase; Laddu’s hook count matches the new `dt`.
+`set_dt(dur)` (or `sim.dt = dur`) changes the fixed integrator step used by
+later `step` / `frame` ticks. Non-positive `dt` is rejected. The frame
+accumulator residual is **kept** (not cleared): if leftover time is already
+`>=` the new `dt`, the next `frame` can still drain ticks, and `alpha` may
+briefly be `>= 1` until then. Same shred / re-entry guards as `reset` /
+`pause` / `clear_hooks`. `reset()` leaves `dt` unchanged.
+
+```python
+sim = SimClock(100 * ms)
+log = []
+
+@sim.on_update
+def laddu_count():
+    log.append((sim.tick, sim.dt))
+
+sim.step(1)                 # now += 100ms
+sim.set_dt(50 * ms)         # junnu retunes mid-chase
+sim.step(1)                 # now += 50ms; Laddu sees the new quantum
+assert sim.now == Time(0) + 150 * ms
+assert log == [(1, 100 * ms), (2, 50 * ms)]
+
+sim2 = SimClock(100 * ms)
+sim2.frame(75 * ms)         # no tick yet; residual 75ms
+sim2.set_dt(50 * ms)        # keep residual; next frame can still tick
+assert sim2.frame(0 * ms) == 1
+assert sim2.accumulator == 25 * ms
+```
 
 ## `frame` — update + render
 
@@ -111,7 +144,7 @@ def junnu_physics():
 
 @sim.on_render
 def laddu_draw():
-    blend = sim.alpha          # Fraction in [0, 1)
+    blend = sim.alpha          # usually Fraction in [0, 1)
     leftover = sim.accumulator
 
 sim.frame(sim.dt / 2)          # 0 updates, render with alpha 1/2
@@ -168,7 +201,8 @@ sim.frame(sim.dt)          # two fixed ticks
 After a run, `reset()` returns the sim to the origin: `now == Time(0)`,
 `tick == 0`, `accumulator == Dur(0)`, `alpha == 0`. Pending shreds are
 dropped (empty queue, like a fresh clock). Registered update/render hooks
-**remain** so the same loop can replay.
+**remain** so the same loop can replay. `paused`, `timescale`, and `dt`
+are left unchanged.
 
 ```python
 sim = SimClock(second / 60)

@@ -209,7 +209,9 @@ sim.spork(pulse())
 sim.step(120)                 # now == 2 * second, tick == 120
 ```
 
-`step(n)` (alias `run_ticks`) drives `now` to `(tick + n) * dt` from the origin, so timing does not accumulate error. At each boundary, shreds due at that `now` run first (creation order), then `on_step` / `on_update` hooks run in registration order. The same sporks, the same hooks, and the same step count replay to the same trace. Ordinary `run` / `advance` still work; prefer `step` when you want the tick counter and hook phase.
+Each `step` (alias `run_ticks`) advances `now` by the current `dt`. With a constant `dt` from the origin, `now` stays `tick * dt`, so timing does not accumulate error. At each boundary, shreds due at that `now` run first (creation order), then `on_step` / `on_update` hooks run in registration order. The same sporks, the same hooks, and the same step count replay to the same trace. Ordinary `run` / `advance` still work; prefer `step` when you want the tick counter and hook phase.
+
+`set_dt(dur)` (or assigning `.dt`) retunes the fixed quantum for later `step` / `frame` ticks — junnu retunes mid-chase; Laddu’s hook count matches the new `dt`. Keeps the frame accumulator residual (so leftover `>=` the new `dt` still drains on the next `frame`; `alpha` may briefly be `>= 1`). Rejects non-positive `dt`. Same shred/re-entry guards as `reset` / `pause` / `clear_hooks`.
 
 ### Accumulator frame (update + render)
 
@@ -225,7 +227,7 @@ def junnu_physics():
 
 @sim.on_render
 def laddu_draw():
-    blend = sim.alpha          # Fraction in [0, 1)
+    blend = sim.alpha          # usually Fraction in [0, 1)
     leftover = sim.accumulator
 
 sim.frame(sim.dt / 2)          # 0 updates, render with alpha 1/2
@@ -236,7 +238,7 @@ sim.frame(sim.dt + sim.dt / 2)  # 1 update, leftover alpha 1/2
 
 `pause()` / `resume()` (and `paused`) freeze `step` / `frame` / `run_ticks` as no-ops — junnu freezes the chase while Laddu inspects `alpha`. `timescale` (default `1.0`, `>= 0`) scales only `frame` (`elapsed * timescale`); `step` ignores it; `timescale == 0` freezes `frame` like pause; `paused` wins over timescale. Same shred/re-entry guards as `reset`.
 
-`reset()` returns the sim to the origin (`now` / `tick` / accumulator cleared) for a replay loop: hooks stay registered; pending shreds are dropped; pause/timescale are left unchanged. Use `clear_hooks()` or `off_step` / `off_render` to drop registrations (silent no-op if a callable is missing; same shred/re-entry guards as `reset`). `lerp(a, b)` (or `sim.lerp`) blends with the current `alpha` when `t` is omitted — handy inside `on_render`. Full guide: [torq-sim.md](./torq-sim.md).
+`reset()` returns the sim to the origin (`now` / `tick` / accumulator cleared) for a replay loop: hooks stay registered; pending shreds are dropped; pause/timescale/`dt` are left unchanged. Use `clear_hooks()` or `off_step` / `off_render` to drop registrations (silent no-op if a callable is missing; same shred/re-entry guards as `reset`). `lerp(a, b)` (or `sim.lerp`) blends with the current `alpha` when `t` is omitted — handy inside `on_render`. Full guide: [torq-sim.md](./torq-sim.md).
 
 ## What the Python core promises
 

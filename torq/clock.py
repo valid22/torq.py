@@ -305,23 +305,28 @@ class Clock:
 class SimClock(Clock):
     """Fixed-timestep logical clock for games and animation-style ticks.
 
-    ``dt`` is an exact ``Dur``. ``step(n)`` advances ``now`` to
-    ``(tick + n) * dt`` measured from the origin, so replay does not
-    accumulate timing error. At each tick boundary, shreds due at that
-    ``now`` run first (creation order), then ``on_step`` / ``on_update``
-    hooks run in registration order.
+    ``dt`` is an exact ``Dur``. Each ``step`` / drained ``frame`` tick
+    advances ``now`` by the current ``dt``. With a constant ``dt`` from
+    the origin, ``now`` stays ``tick * dt`` so replay does not accumulate
+    timing error. At each tick boundary, shreds due at that ``now`` run
+    first (creation order), then ``on_step`` / ``on_update`` hooks run in
+    registration order.
 
-    ``frame(elapsed)`` is the classic accumulator loop on logical time:
-    bank ``elapsed * timescale``, drain as many fixed updates as fit, then
-    fire ``on_render`` once with interpolation ``alpha``. ``pause`` /
+    ``set_dt`` (and assigning ``dt``) retunes the fixed quantum used by
+    later ``step`` / ``frame`` ticks. The frame accumulator residual is
+    kept as-is (so leftover ``>=`` the new ``dt`` still drains on the next
+    ``frame``; ``alpha`` may briefly be ``>= 1`` until then). ``frame``
+    banks ``elapsed * timescale``, drains as many fixed updates as fit,
+    then fires ``on_render`` once with interpolation ``alpha``. ``pause`` /
     ``resume`` (and ``paused``) freeze ``step`` / ``frame`` / ``run_ticks``
     as no-ops; ``paused`` wins over ``timescale``. ``timescale`` (default
     ``1.0``, must be ``>= 0``) scales only ``frame``; ``0`` freezes
     ``frame`` like pause while ``step`` still advances. ``reset()`` returns
     to the origin for replay (hooks stay; pending shreds clear; pause /
-    timescale unchanged). ``clear_hooks`` / ``off_step`` / ``off_render``
-    drop registrations without building a new clock. ``lerp(a, b)`` blends
-    with ``alpha`` when ``t`` is omitted. No wall clock.
+    timescale / ``dt`` unchanged). ``clear_hooks`` / ``off_step`` /
+    ``off_render`` drop registrations without building a new clock.
+    ``lerp(a, b)`` blends with ``alpha`` when ``t`` is omitted. No wall
+    clock.
 
     Hooks see the current clock via contextvars, so ``now()`` / ``spork``
     work inside them.
@@ -344,12 +349,16 @@ class SimClock(Clock):
 
     @property
     def dt(self):
-        """Fixed timestep duration."""
+        """Fixed timestep duration (writable via assignment or ``set_dt``)."""
         return self._dt
+
+    @dt.setter
+    def dt(self, value):
+        self.set_dt(value)
 
     @property
     def tick(self):
-        """Completed fixed timesteps (``now`` is ``tick * dt`` when only ``step`` drives)."""
+        """Completed fixed timesteps (with constant ``dt``, ``now == tick * dt`` under ``step``)."""
         return self._tick
 
     @property
@@ -359,7 +368,7 @@ class SimClock(Clock):
 
     @property
     def alpha(self):
-        """Blend factor in ``[0, 1)``: ``accumulator / dt`` for render interpolation."""
+        """Blend factor: ``accumulator / dt`` (usually ``[0, 1)``; may be ``>= 1`` after ``set_dt``)."""
         return self._acc / self._dt
 
     @property
@@ -400,6 +409,25 @@ class SimClock(Clock):
             raise ValueError("timescale must be non-negative")
         self._guard_hook_mutation("set timescale on")
         self._timescale = scale
+
+    def set_dt(self, dur):
+        """Retune the fixed timestep used by later ``step`` / ``frame`` ticks.
+
+        ``dur`` must be a positive ``Dur``. Keeps the frame accumulator
+        residual as-is (does not clear it): if leftover time is already
+        ``>=`` the new ``dt``, the next ``frame`` can still drain ticks.
+        ``alpha`` may briefly be ``>= 1`` until that drain. Illegal from a
+        shred or while ``step`` / ``frame`` / ``run`` is driving the clock
+        (same family as ``reset`` / ``pause`` / ``clear_hooks``). Assigning
+        ``sim.dt = dur`` is the same as ``set_dt(dur)``.
+        """
+        if not isinstance(dur, Dur):
+            raise TypeError("sim dt must be a Dur")
+        if dur.seconds <= 0:
+            raise ValueError("sim dt must be positive")
+        self._guard_hook_mutation("set dt on")
+        self._dt = dur
+
     def on_step(self, fn=None):
         """Register a fixed-update hook, or use as ``@sim.on_step``.
 
@@ -491,7 +519,7 @@ class SimClock(Clock):
         way a fresh clock starts empty. Registered ``on_step`` /
         ``on_update`` / ``on_render`` hooks stay registered — use
         ``clear_hooks`` / ``off_step`` / ``off_render`` to drop them.
-        ``paused`` and ``timescale`` are left unchanged.
+        ``paused``, ``timescale``, and ``dt`` are left unchanged.
         """
         self._guard_hook_mutation("reset")
         self._now = Time(0)
@@ -515,8 +543,9 @@ class SimClock(Clock):
     def step(self, n=1):
         """Advance ``n`` fixed timesteps, running shreds then step hooks each tick.
 
-        While ``paused``, this is a no-op and returns ``0``. Ignores
-        ``timescale`` (``step`` is already in sim units).
+        Each tick advances ``now`` by the current ``dt``. While ``paused``,
+        this is a no-op and returns ``0``. Ignores ``timescale`` (``step``
+        is already in sim units).
         """
         if isinstance(n, bool) or not isinstance(n, int):
             raise TypeError("step count must be an int")
@@ -588,10 +617,9 @@ class SimClock(Clock):
             self._stepping = False
 
     def _one_tick(self):
-        next_tick = self._tick + 1
-        target = Time(0) + next_tick * self._dt
+        target = self._now + self._dt
         self._drive(target)
-        self._tick = next_tick
+        self._tick = self._tick + 1
         token = push_clock(self)
         try:
             for hook in self._hooks:
