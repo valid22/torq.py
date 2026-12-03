@@ -91,7 +91,7 @@ write_wav("beep.wav", buf, engine.sample_rate)
 | **Core clock / shreds** | `Clock`, `Time`, `Dur`, `spork`, `yield` / `await (~d)` | Exact rational time; concurrent shreds in ordinary Python |
 | **Ergonomics** | `with clock:`, `now`, `wait`, `~d`, `t ^ d`, `Pat` / `p["x-x-"]`, `@shred` | Context-local clock; patterns; unary `+` spork |
 | **Audio / synth** | `torq.audio.AudioEngine` | In-process UGens + embedded STK (Clarinet…Saxofony, NRev, JCRev, PRCRev, Chorus) on torq.py’s sample clock; offline WAV; optional PortAudio |
-| **MIDI / DMX cues** | `torq.cues.CueSchedule` | Note/CC/program/bend/DMX stamps; deterministic `events()`; SMF/`MidiFile` export via `to_midi`/`save_midi` (optional `mido`; DMX skipped); stub frames / `mido` / composite live sinks |
+| **MIDI / DMX cues** | `torq.cues.CueSchedule` | Note/CC/program/bend/aftertouch/DMX stamps; deterministic `events()`; SMF/`MidiFile` export via `to_midi`/`save_midi` (optional `mido`; DMX skipped); stub frames / `mido` / composite live sinks |
 | **Sim ticks** | `SimClock(dt)` | Fixed-timestep `step` / accumulator `frame` + `reset` / `clear_hooks` / `lerp`; replay-stable |
 | **Lab protocols** | `torq.lab.Protocol` / `Session` | Stimuli, DAQ windows, multi-trial sessions; JSON-safe Timeline/session export; stubs |
 
@@ -111,6 +111,7 @@ def junnu_phrase():
     cues.note_on(0, 60, 100)
     yield 250 * ms
     cues.pitch_bend(0, 9000)
+    cues.aftertouch(0, 72)  # channel pressure (alias: channel_pressure)
     yield 250 * ms
     cues.note_off(0, 60)
     cues.cc(0, 1, 64)

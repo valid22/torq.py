@@ -24,7 +24,14 @@ from torq.types import Time
 _NUMBER = (int, float, Fraction)
 _DMX_CHANNELS = 512
 _MIDI_KINDS = frozenset(
-    {"note_on", "note_off", "cc", "program_change", "pitch_bend"}
+    {
+        "note_on",
+        "note_off",
+        "cc",
+        "program_change",
+        "pitch_bend",
+        "aftertouch",
+    }
 )
 # Default SMF mapping: 480 TPB at 500_000 µs/beat (= 120 BPM).
 _DEFAULT_TICKS_PER_BEAT = 480
@@ -105,6 +112,14 @@ def _cue_to_mido_message(mido, event: "CueEvent"):
             "pitchwheel",
             channel=event.channel,
             pitch=event.value - 8192,
+            time=0,
+        )
+    if kind == "aftertouch":
+        # Channel pressure (MIDI channel aftertouch); mido type is ``aftertouch``.
+        return mido.Message(
+            "aftertouch",
+            channel=event.channel,
+            value=event.value,
             time=0,
         )
     raise ValueError(f"not a MIDI cue kind: {kind!r}")
@@ -240,6 +255,8 @@ class CueEvent:
             parts.extend([f"channel={self.channel}", f"program={self.value}"])
         elif self.kind == "pitch_bend":
             parts.extend([f"channel={self.channel}", f"value={self.value}"])
+        elif self.kind == "aftertouch":
+            parts.extend([f"channel={self.channel}", f"value={self.value}"])
         elif self.kind == "dmx":
             parts.extend([f"universe={self.universe}", f"channels={self.channels}"])
         parts.append(f"index={self.index}")
@@ -264,6 +281,9 @@ class CueBackend:
     def pitch_bend(self, channel: int, value: int) -> None:
         return None
 
+    def aftertouch(self, channel: int, value: int) -> None:
+        return None
+
     def dmx(self, universe: int, channels: Sequence[tuple[int, int]]) -> None:
         return None
 
@@ -274,8 +294,9 @@ class StubBackend(CueBackend):
     Like a fixture box: every dispatch is appended to ``sent``, active notes
     are tracked, and DMX updates merge into per-universe 512-slot frames
     (channel 1 → index 0) the way a real DMX buffer holds levels between
-    partial updates. Last program / pitch-bend per channel are remembered
-    for inspection (bend uses MIDI 0–16383; center is 8192).
+    partial updates. Last program / pitch-bend / aftertouch (channel pressure)
+    per channel are remembered for inspection (bend uses MIDI 0–16383; center
+    is 8192; aftertouch is 0–127).
     """
 
     def __init__(self):
@@ -284,6 +305,7 @@ class StubBackend(CueBackend):
         self._universes: dict[int, bytearray] = {}
         self._programs: dict[int, int] = {}
         self._bends: dict[int, int] = {}
+        self._aftertouch: dict[int, int] = {}
 
     def note_on(self, channel: int, note: int, velocity: int) -> None:
         self.sent.append(("note_on", channel, note, velocity))
@@ -312,6 +334,10 @@ class StubBackend(CueBackend):
         self.sent.append(("pitch_bend", channel, value))
         self._bends[channel] = value
 
+    def aftertouch(self, channel: int, value: int) -> None:
+        self.sent.append(("aftertouch", channel, value))
+        self._aftertouch[channel] = value
+
     def dmx(self, universe: int, channels: Sequence[tuple[int, int]]) -> None:
         pairs = tuple(channels)
         self.sent.append(("dmx", universe, pairs))
@@ -330,6 +356,10 @@ class StubBackend(CueBackend):
     def last_bend(self, channel: int) -> Optional[int]:
         """Most recent pitch bend (0–16383) for ``channel``, or ``None``."""
         return self._bends.get(channel)
+
+    def last_aftertouch(self, channel: int) -> Optional[int]:
+        """Most recent channel aftertouch / pressure (0–127), or ``None``."""
+        return self._aftertouch.get(channel)
 
     def frame(self, universe: int) -> bytes:
         """Current 512-byte DMX frame for ``universe`` (zeros if untouched)."""
@@ -369,6 +399,7 @@ class StubBackend(CueBackend):
         self._universes.clear()
         self._programs.clear()
         self._bends.clear()
+        self._aftertouch.clear()
 
 
 class CompositeBackend(CueBackend):
@@ -407,6 +438,10 @@ class CompositeBackend(CueBackend):
     def pitch_bend(self, channel: int, value: int) -> None:
         for backend in self.backends:
             backend.pitch_bend(channel, value)
+
+    def aftertouch(self, channel: int, value: int) -> None:
+        for backend in self.backends:
+            backend.aftertouch(channel, value)
 
     def dmx(self, universe: int, channels: Sequence[tuple[int, int]]) -> None:
         for backend in self.backends:
@@ -535,6 +570,11 @@ class MidoBackend(CueBackend):
             self._mido.Message(
                 "pitchwheel", channel=channel, pitch=value - 8192
             )
+        )
+
+    def aftertouch(self, channel: int, value: int) -> None:
+        self._send(
+            self._mido.Message("aftertouch", channel=channel, value=value)
         )
 
     def dmx(self, universe: int, channels: Sequence[tuple[int, int]]) -> None:
@@ -685,6 +725,30 @@ class CueSchedule:
         self._backend.pitch_bend(ch, bend)
         return event
 
+    def aftertouch(self, channel: int, value: int) -> CueEvent:
+        """Channel aftertouch / pressure; ``value`` is 0–127.
+
+        Public kind name is ``aftertouch`` (MIDI channel pressure). Alias:
+        :meth:`channel_pressure`. Maps to mido ``aftertouch`` on live and SMF
+        paths. Polyphonic aftertouch is out of scope.
+        """
+        ch = _as_int(channel, "midi channel", lo=0, hi=15)
+        pressure = _as_int(value, "midi aftertouch", lo=0, hi=127)
+        event = CueEvent(
+            self._now(),
+            "aftertouch",
+            channel=ch,
+            value=pressure,
+            index=self._seq,
+        )
+        self._record(event)
+        self._backend.aftertouch(ch, pressure)
+        return event
+
+    def channel_pressure(self, channel: int, value: int) -> CueEvent:
+        """Alias for :meth:`aftertouch` (MIDI channel pressure)."""
+        return self.aftertouch(channel, value)
+
     def dmx(self, universe: int, channel_values: ChannelMap) -> CueEvent:
         uni = _as_int(universe, "dmx universe", lo=0, hi=65535)
         channels = _normalize_dmx_channels(channel_values)
@@ -715,8 +779,8 @@ class CueSchedule:
         """Build a Standard MIDI File from stamped MIDI cues (requires ``mido``).
 
         Maps ``note_on`` / ``note_off`` / ``cc`` / ``program_change`` /
-        ``pitch_bend`` to ``mido`` messages. Absolute tick times come from
-        logical ``Time`` seconds under a fixed tempo::
+        ``pitch_bend`` / ``aftertouch`` to ``mido`` messages. Absolute tick
+        times come from logical ``Time`` seconds under a fixed tempo::
 
             ticks = round(seconds * ticks_per_beat * 1_000_000 / tempo)
 

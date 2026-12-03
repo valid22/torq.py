@@ -107,6 +107,7 @@ class CueScheduleTest(unittest.TestCase):
             yield 100 * ms
             cues.cc(1, 7, 100)
             cues.pitch_bend(1, 10000)
+            cues.aftertouch(1, 88)
             cues.dmx(0, [(3, 10), (1, 20)])
             yield 100 * ms
             cues.note_off(1, 72)
@@ -122,14 +123,59 @@ class CueScheduleTest(unittest.TestCase):
                 ("note_on", 1, 72, 90),
                 ("cc", 1, 7, 100),
                 ("pitch_bend", 1, 10000),
+                ("aftertouch", 1, 88),
                 ("dmx", 0, ((1, 20), (3, 10))),
                 ("note_off", 1, 72, 0),
             ],
         )
         self.assertEqual(stub.last_program(1), 40)
         self.assertEqual(stub.last_bend(1), 10000)
+        self.assertEqual(stub.last_aftertouch(1), 88)
         self.assertIsNone(stub.last_program(0))
-        self.assertEqual(len(cues), 7)
+        self.assertIsNone(stub.last_aftertouch(0))
+        self.assertEqual(len(cues), 8)
+
+    def test_aftertouch_and_channel_pressure_alias(self):
+        clock = Clock()
+        stub = StubBackend()
+        cues = CueSchedule(clock, backend=stub)
+
+        def junnu_presses():
+            cues.note_on(0, 60, 100)
+            yield 100 * ms
+            cues.aftertouch(0, 40)
+            yield 100 * ms
+            # Laddu leans harder — alias stamps the same kind.
+            cues.channel_pressure(0, 96)
+            yield 100 * ms
+            cues.note_off(0, 60)
+
+        clock.spork(junnu_presses())
+        clock.run()
+
+        events = cues.events()
+        self.assertEqual(
+            [(e.kind, e.channel, e.value, e.time) for e in events],
+            [
+                ("note_on", 0, None, _zero()),
+                ("aftertouch", 0, 40, _zero() + 100 * ms),
+                ("aftertouch", 0, 96, _zero() + 200 * ms),
+                ("note_off", 0, None, _zero() + 300 * ms),
+            ],
+        )
+        # note_on/off put velocity in velocity, not value
+        self.assertEqual(events[0].velocity, 100)
+        self.assertEqual(events[3].velocity, 0)
+        self.assertEqual(stub.last_aftertouch(0), 96)
+        self.assertEqual(
+            stub.sent,
+            [
+                ("note_on", 0, 60, 100),
+                ("aftertouch", 0, 40),
+                ("aftertouch", 0, 96),
+                ("note_off", 0, 60, 0),
+            ],
+        )
 
     def test_uses_current_clock_when_unbound(self):
         clock = Clock()
@@ -174,6 +220,12 @@ class CueScheduleTest(unittest.TestCase):
             cues.pitch_bend(0, 16384)
         with self.assertRaises(ValueError):
             cues.pitch_bend(0, -1)
+        with self.assertRaises(ValueError):
+            cues.aftertouch(0, 128)
+        with self.assertRaises(ValueError):
+            cues.aftertouch(16, 0)
+        with self.assertRaises(ValueError):
+            cues.channel_pressure(0, -1)
         with self.assertRaises(TypeError):
             cues.note_off("ch", 60)
 
@@ -236,8 +288,9 @@ class CueScheduleTest(unittest.TestCase):
         backend.pitch_bend(0, 8192)
         backend.pitch_bend(0, 0)
         backend.pitch_bend(0, 16383)
+        backend.aftertouch(0, 77)
         backend.dmx(0, ((1, 10),))
-        self.assertEqual(len(port.send.call_args_list), 7)
+        self.assertEqual(len(port.send.call_args_list), 8)
         msgs = [call.args[0] for call in port.send.call_args_list]
         self.assertEqual(msgs[0].type, "note_on")
         self.assertEqual(msgs[1].type, "note_off")
@@ -248,8 +301,10 @@ class CueScheduleTest(unittest.TestCase):
         self.assertEqual(msgs[4].pitch, 0)  # center 8192 → mido 0
         self.assertEqual(msgs[5].pitch, -8192)
         self.assertEqual(msgs[6].pitch, 8191)
+        self.assertEqual(msgs[7].type, "aftertouch")
+        self.assertEqual(msgs[7].value, 77)
         self.assertIsInstance(msgs[0], mido.Message)
-        self.assertEqual(len(backend.sent), 7)
+        self.assertEqual(len(backend.sent), 8)
 
     def test_stub_dmx_frame_merges_partial_updates(self):
         stub = StubBackend()
@@ -288,11 +343,14 @@ class CueScheduleTest(unittest.TestCase):
         cues.note_on(0, 60, 100)
         cues.program_change(0, 3)
         cues.pitch_bend(0, 7000)
+        cues.aftertouch(0, 55)
         cues.dmx(0, {1: 128})
         self.assertEqual(a.sent, b.sent)
         self.assertEqual(a.sent[0], ("note_on", 0, 60, 100))
         self.assertEqual(a.last_program(0), 3)
         self.assertEqual(b.last_bend(0), 7000)
+        self.assertEqual(a.last_aftertouch(0), 55)
+        self.assertEqual(b.last_aftertouch(0), 55)
         self.assertEqual(a.level(0, 1), 128)
         self.assertEqual(b.level(0, 1), 128)
         with self.assertRaises(ValueError):
@@ -368,6 +426,7 @@ class CueScheduleTest(unittest.TestCase):
             cues.note_on(0, 60, 100)
             yield 250 * ms
             cues.pitch_bend(0, 9000)
+            cues.aftertouch(0, 72)  # junnu presses while the note holds
             yield 250 * ms
             cues.note_off(0, 60)
             cues.cc(0, 1, 64)
@@ -413,6 +472,11 @@ class CueScheduleTest(unittest.TestCase):
                 sec_to_ticks((_zero() + 250 * ms).seconds),
                 "pitchwheel",
                 {"pitch": 9000 - 8192},
+            ),
+            (
+                sec_to_ticks((_zero() + 250 * ms).seconds),
+                "aftertouch",
+                {"value": 72},
             ),
             (
                 sec_to_ticks((_zero() + 500 * ms).seconds),
