@@ -65,6 +65,8 @@ from torq.lab import (
 | --- | --- |
 | `Stimulus` | Named onset + duration (+ optional payload) |
 | `Window` | DAQ acquisition interval (channels, optional rate) |
+| `Sensor` / `Metric` | Patch handles with `.probe()` / `.mark(...)` (+ shared `@` / `>>`) |
+| `LabEngine` / `engine(name)` | Named DAQ bind target for `@` / `.on` |
 | `Protocol` | Sequence builder — cursor, waits/ISIs, marks, `inject`, `times`/`extend` |
 | `Session` | N sequential trials + optional `isi`, `shuffle`, `isi_jitter` |
 | `TrialResult` | Per-trial timeline, fired edges, `planned_index`, effective `isi` |
@@ -323,18 +325,22 @@ rec.as_dict()   # JSON-safe; same shape as daq.buffers[name][-1]
 
 ## Shared patching with lab sketches
 
-`Protocol` / `Session` own the timeline; `Node` sketches use shared operators
-when junnu wants a sensor → sim → audio/lights handoff beside the protocol:
+`Protocol` / `Session` own the timeline. Lab handles (`sensor` / `metric`) add
+domain sugar `.probe()` (attach/read) and `.mark(...)` (annotation), then use
+shared operators for bind/handoff. Distinct from `Protocol.mark`, which places
+timeline edges. No `%` for lab sample windows — use `Window(..., rate=)` or
+bind a clock.
 
 ```python
-from torq import Clock, Node, ms
-from torq.lab import Protocol, StubDAQ, StubDriver
+from torq import Clock, ms, sensor
+from torq.lab import Protocol, StubDAQ, StubDriver, engine, metric
 
 clock = Clock()
-temp = Node("temp_c")
-ambient = Node("ambient_temp")
-(temp @ clock).to(ambient)                  # one-hop into the sim sketch
-ambient.send(Node("pad.depth"), Node("warm.fade"))
+temp = sensor("temp_c").probe().on(clock)   # or temp @ engine("daq-1")
+temp.mark("baseline")
+ambient = metric("ambient_temp")
+temp.to(ambient)
+ambient.send(metric("pad.depth"), metric("warm.fade"))
 
 proto = (
     Protocol("meow-trial")
@@ -346,6 +352,7 @@ proto = (
         payload={"who": "Laddu", "line": "ttl0"},
         advance=False,
     )
+    .mark("ready")   # timeline mark — not Sensor.mark
     .wait(100 * ms)
 )
 timeline, fired = proto.run(
@@ -355,7 +362,7 @@ timeline, fired = proto.run(
 )
 ```
 
-Readable bind: `temp.on(clock)`. Fan-out stays `.send(...)`.
+Readable bind: `temp.on(clock)` / `temp @ engine("daq-1")`. Fan-out stays `.send(...)`.
 
 ## Hardware later
 

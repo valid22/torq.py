@@ -7,7 +7,7 @@ import os
 import tempfile
 import unittest
 
-from torq import Clock, Dur, Time, ms, second
+from torq import Bound, Clock, Dur, LabEngine, Metric, Sensor, Time, metric, ms, second, sensor
 from torq.lab import (
     DAQDevice,
     Protocol,
@@ -23,6 +23,7 @@ from torq.lab import (
     Window,
     dumps_session_csv,
     dumps_timeline,
+    engine,
     loads_timeline,
 )
 
@@ -802,6 +803,71 @@ class SessionTest(unittest.TestCase):
 
         with self.assertRaises(TypeError):
             dumps_session_csv("not-a-session")
+
+
+class ProbeMarkTest(unittest.TestCase):
+    def test_sensor_probe_mark_and_bind(self):
+        clock = Clock()
+        temp = sensor("temp_c").probe()
+        self.assertIsInstance(temp, Sensor)
+        self.assertTrue(temp.probed)
+        self.assertIs(temp.mark("baseline"), temp)
+        self.assertIs(temp.mark("peak", when=100 * ms, payload={"who": "junnu"}), temp)
+        self.assertEqual(
+            temp.marks,
+            (("baseline", None, None), ("peak", 100 * ms, {"who": "junnu"})),
+        )
+        bound = temp.on(clock)
+        self.assertIsInstance(bound, Bound)
+        self.assertIs(bound.binding, clock)
+        self.assertIs(bound.source, temp)
+        bound.mark("after-bind")
+        self.assertEqual(temp.marks[-1], ("after-bind", None, None))
+
+    def test_metric_probe_engine_bind_and_flow(self):
+        rpm = metric("rpm").probe()
+        self.assertIsInstance(rpm, Metric)
+        eng = engine("daq-1")
+        self.assertIsInstance(eng, LabEngine)
+        bound = rpm @ eng
+        self.assertIs(bound.binding, eng)
+        dest = sensor("cutoff")
+        self.assertIs(bound.to(dest), dest)
+        lights = Metric("wash")
+        self.assertIs(rpm.send(lights), rpm)
+        self.assertEqual(rpm.outs, (dest, lights))
+
+    def test_factories_and_validation(self):
+        self.assertEqual(Sensor("mic").name, "mic")
+        self.assertEqual(metric("stress").name, "stress")
+        self.assertEqual(LabEngine("front"), engine("front"))
+        with self.assertRaises(TypeError):
+            sensor("")
+        with self.assertRaises(TypeError):
+            metric(None)
+        with self.assertRaises(TypeError):
+            engine("")
+        handle = sensor("x").probe()
+        with self.assertRaises(TypeError):
+            handle.mark("")
+        with self.assertRaises(TypeError):
+            handle.mark("ok", when=1.5)
+        with self.assertRaises(TypeError):
+            handle.to(None)
+
+    def test_no_percent_on_lab_handles(self):
+        # Lab rejects % sample-window sugar; use Window rate / clock bind instead.
+        handle = sensor("temp_c").probe()
+        with self.assertRaises(TypeError):
+            handle % 50
+
+    def test_protocol_mark_still_independent(self):
+        # Protocol.mark remains timeline sugar; Sensor.mark is handle annotation.
+        proto = Protocol("trial").mark("ready")
+        self.assertEqual(proto.marks, ((Dur(0), "ready"),))
+        temp = sensor("temp_c").probe().mark("baseline")
+        self.assertEqual(temp.marks, (("baseline", None, None),))
+        self.assertEqual(proto.marks, ((Dur(0), "ready"),))
 
 
 if __name__ == "__main__":

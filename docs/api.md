@@ -22,6 +22,7 @@ from torq import (
     Protocol, Session, TrialResult, Stimulus, Window, Timeline, TimelineEvent,
     StimulusDriver, DAQDevice, SampleRecord,
     StubDriver, StubDAQ, dumps_timeline, loads_timeline, dumps_session_csv,
+    Sensor, Metric, LabEngine, sensor, metric,
 )
 ```
 
@@ -95,9 +96,9 @@ Shreds may be generators (`yield dur` or `yield ~dur`) or `async def` driven by 
 
 Cross-domain Python-valid shortcuts. One global meaning each. Existing
 `with` / `while` / `yield ~d` / `await (~d)` / unary `+` stay unchanged.
-Audio extras (`*` gain / `<<` sinks) are on UGens below; MIDI/DMX also ships
-`|` lane tags (`ch` / `u`) — see the cues section. Other domain extras
-(`%` grids, lab `.probe`/`.mark`) are separate later PRs.
+Audio extras (`*` gain / `<<` sinks) are on UGens below; MIDI/DMX ships `|`
+lane tags (`ch` / `u`) — see the cues section; lab ships `.probe` / `.mark` on
+`Sensor` / `Metric`. Remaining domain extra: sim `%` grids (later PR).
 
 | Form | Meaning |
 | --- | --- |
@@ -110,8 +111,8 @@ Audio extras (`*` gain / `<<` sinks) are on UGens below; MIDI/DMX also ships
 | `Bound` | Result of `@` / `.on`; delegates handoff / `*` gain; proxies attrs |
 | `is_bind_target` / `as_bind_target` | Clock/engine checks (`__torq_bind_target__` / `__torq_engine__`) |
 
-`Clock` / `SimClock` / `NativeClock` and `AudioEngine` are bind targets.
-Parenthesize mixes (`(x @ c) >> y`). Style: bind first, then route.
+`Clock` / `SimClock` / `NativeClock`, `AudioEngine`, and `LabEngine` are bind
+targets. Parenthesize mixes (`(x @ c) >> y`). Style: bind first, then route.
 
 ```python
 from torq import Clock, Node, SimClock, second
@@ -144,6 +145,9 @@ and `dac << src` / `blackhole << src` (`AudioSink` only).
 | --- | --- |
 | `Stimulus` | Timed onset + duration (+ payload) |
 | `Window` | DAQ acquisition interval (channels, optional rate) |
+| `Sensor` / `sensor(name)` | Lab sensor handle (`Flow`): `.probe()` / `.mark(...)` + `>>` / `@` / `.to` / `.send` |
+| `Metric` / `metric(name)` | Lab metric handle (same sugar as `Sensor`) |
+| `LabEngine` / `torq.lab.engine(name)` | Named DAQ/engine bind target for `@` / `.on` |
 | `Protocol` | Builder: `.stimulus` / `.window` / `.inject` / `.wait` / `.isi` / `.mark` / `.times` / `.extend` |
 | `Protocol.inject(values, *, at=None, window=None, advance=False)` | Schedule a DAQ inject edge (channel→float map or float sequence) |
 | `Protocol.plan()` | Deterministic offline `Timeline` (no hardware; includes `inject`) |
@@ -156,6 +160,8 @@ and `dac << src` / `blackhole << src` (`AudioSink` only).
 | `StimulusDriver` / `DAQDevice` | Base hardware interfaces (no-op defaults) |
 | `StubDriver` / `StubDAQ` | Recording stubs — lines, arm/disarm, inject, marks |
 | `SampleRecord` | Closed DAQ window (`samples`, `by_channel`, in-window `marks`); JSON-safe `.as_dict()` |
+
+Lab handle `.mark(name, *, when=None, payload=None)` annotates a probed sensor/metric (records on `.marks`). `Protocol.mark` remains timeline-only. No `%` for lab windows — use `Window(..., rate=)` or bind a clock / `LabEngine`.
 
 ---
 
