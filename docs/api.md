@@ -65,8 +65,14 @@ Returned by `Clock.spork` / module `spork`. Body exceptions **fail-fast**: the c
 | `.done` | True after normal finish or recorded body failure |
 | `.failed` | True when `.exception` is set |
 | `.join()` | Returns a `Join` token — generators: `yield from s.join()`; async: `await s.join()` |
+| `.cancel()` | Same as `clock.unspork(self)` |
+| `.cancelled` | True after cancel / unspork |
 
-Illegal yield / non-`Dur` await raise `TypeError` from the scheduler without setting `.failed`. **`Join`**: parks the caller on the logical clock until the target shred finishes; re-raises `target.exception` if it failed. Same-clock only; cannot join self. No wall-clock wait from outside a shred. Cancel / unspork / structured scopes are later ergonomics.
+| `Clock` helper | Meaning |
+| --- | --- |
+| `.unspork(shred)` | Cancel: remove from wake queue, stop gen worker / close async coro, wake joiners; **does not** clear `SimClock` hooks |
+
+Illegal yield / non-`Dur` await raise `TypeError` from the scheduler without setting `.failed`. **`Join`**: parks the caller on the logical clock until the target shred finishes; re-raises `target.exception` if it failed; cancelled targets count as done without raising. Same-clock only; cannot join self. No wall-clock wait from outside a shred. Structured scopes are later ergonomics.
 
 ### `SimClock` (fixed-timestep)
 
@@ -90,7 +96,7 @@ Subclass of `Clock` for games / animation-style ticks. Same shred wake order; ad
 | `.timescale` | Scale `frame(elapsed)` only (default `1.0`, `>= 0`); `step` ignores it; `0` freezes `frame` |
 | `.step(n=1)` / `.run_ticks(n)` | Advance `n` fixed steps by current `dt` (shreds, then update hooks); no-op while paused |
 | `.frame(elapsed, *, max_steps=None)` | Bank `elapsed * timescale`, drain fixed updates, then render once; no-op while paused or `timescale == 0` |
-| `.reset()` | Back to origin: `now`/`tick`/accumulator cleared; hooks stay; pending shreds drop; pause/timescale/`dt` unchanged |
+| `.reset()` | Back to origin: `now`/`tick`/accumulator cleared; hooks stay; pending shreds cancelled via `unspork` path; pause/timescale/`dt` unchanged |
 | `.lerp(a, b, t=None)` | `a + (b - a) * t`; omit `t` to use this clock’s `alpha` |
 | `lerp(a, b, t=None)` | Module helper; omit `t` to use current `SimClock.alpha` |
 

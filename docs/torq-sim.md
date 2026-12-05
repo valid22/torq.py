@@ -62,7 +62,7 @@ from torq import SimClock, Dur, Time, second, ms, spork, now, lerp
 | `on_render` | Once per `frame` after updates (not on bare `step`; same priority rules) |
 | `clear_hooks` / `off_step` / `off_render` | Drop all or one hook; silent no-op if missing |
 | `accumulator` / `alpha` | Leftover `Dur` and blend factor (usually `[0, 1)`) |
-| `reset()` | Back to origin for a replay loop; hooks stay, shreds clear; pause/timescale/`dt` unchanged |
+| `reset()` | Back to origin for a replay loop; hooks stay; pending shreds cancelled (gen workers stop); pause/timescale/`dt` unchanged |
 | `lerp(a, b, t=None)` | `a + (b - a) * t`; omit `t` to use current `alpha` |
 
 At each fixed boundary: shreds due at that `now` run first (creation order),
@@ -237,9 +237,9 @@ sim.frame(sim.dt)          # two fixed ticks
 
 After a run, `reset()` returns the sim to the origin: `now == Time(0)`,
 `tick == 0`, `accumulator == Dur(0)`, `alpha == 0`. Pending shreds are
-dropped (empty queue, like a fresh clock). Registered update/render hooks
-**remain** so the same loop can replay. `paused`, `timescale`, and `dt`
-are left unchanged.
+cancelled the same way as `unspork` (gen workers stop; empty queue).
+Registered update/render hooks **remain** so the same loop can replay.
+`paused`, `timescale`, and `dt` are left unchanged.
 
 ```python
 sim = SimClock(second / 60)

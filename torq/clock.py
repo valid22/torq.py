@@ -32,6 +32,10 @@ def _as_generator(obj):
     raise TypeError("cannot spork a non-generator")
 
 
+class _ShredCancelled(BaseException):
+    """Internal: unwind a gen shred after ``unspork`` / ``cancel`` (not a body failure)."""
+
+
 class Join:
     """Suspend until a shred finishes. Use ``yield from s.join()`` or ``await s.join()``.
 
@@ -74,7 +78,8 @@ class Shred:
     (illegal yield / non-``Dur`` await) raise without marking a body failure.
 
     ``yield from shred.join()`` / ``await shred.join()`` parks another shred
-    until this one finishes (see :class:`Join`).
+    until this one finishes (see :class:`Join`). ``cancel()`` / ``Clock.unspork``
+    remove a shred without clearing ``SimClock`` hooks.
     """
 
     def __init__(self, index, *, kind, handle, clock=None):
@@ -90,18 +95,24 @@ class Shred:
         self.mode = "yield" if kind == "gen" else "async"
         self.exception = None
         self._joiners = []
+        self._joining = None
         self.inbox = queue.SimpleQueue()
         self.thread = None
 
     @property
     def done(self):
-        """True after normal finish or a recorded body failure."""
-        return self.mode in ("done", "error")
+        """True after normal finish, cancel, or a recorded body failure."""
+        return self.mode in ("done", "error", "cancelled")
 
     @property
     def failed(self):
         """True when the shred body raised (see ``exception``)."""
         return self.exception is not None
+
+    @property
+    def cancelled(self):
+        """True after ``cancel`` / ``unspork``."""
+        return self.mode == "cancelled"
 
     def _fail(self, exc):
         self.exception = exc
@@ -112,9 +123,16 @@ class Shred:
 
         Generators: ``yield from shred.join()``. Async: ``await shred.join()``.
         Re-raises ``exception`` if this shred failed. Logical time only — not a
-        wall-clock block from outside a shred.
+        wall-clock block from outside a shred. Cancelled targets count as done
+        without raising.
         """
         return Join(self)
+
+    def cancel(self):
+        """Unspork this shred on its clock. See ``Clock.unspork``."""
+        if self.clock is None:
+            raise RuntimeError("shred has no clock")
+        return self.clock.unspork(self)
 
     def __repr__(self):
         return f"Shred(index={self.index}, kind={self.kind!r}, mode={self.mode!r})"
@@ -132,11 +150,13 @@ class Clock:
         self.sample_rate = sample_rate
         self._now = Time(0)
         self._queue = []
+        self._live = {}
         self._next_index = 0
         self._append_seq = 0
         self._out = queue.SimpleQueue()
         self._tls = threading.local()
         self._driving = False
+        self._resuming = None
 
     def __enter__(self):
         self._scope = clock_scope(self)
@@ -188,6 +208,7 @@ class Clock:
     def _spork_gen(self, gen):
         shred = Shred(self._next_index, kind="gen", handle=gen, clock=self)
         self._next_index += 1
+        self._live[shred.index] = shred
         ctx = contextvars.copy_context()
 
         def start():
@@ -210,8 +231,60 @@ class Clock:
     def _spork_async(self, coro):
         shred = Shred(self._next_index, kind="async", handle=coro, clock=self)
         self._next_index += 1
+        self._live[shred.index] = shred
         self._schedule_normal(shred, self._now)
         return shred
+
+    def unspork(self, shred):
+        """Cancel a shred: drop it from the wake queue and stop its worker.
+
+        Marks ``mode`` ``"cancelled"`` (``.done`` / ``.cancelled``). Wakes
+        shreds parked on ``shred.join()``. Does **not** clear ``SimClock``
+        hooks (hooks are clock-scoped). Idempotent if already finished.
+        Cannot cancel the shred currently being resumed.
+        """
+        if not isinstance(shred, Shred):
+            raise TypeError("unspork requires a Shred")
+        if shred.clock is not self:
+            raise TypeError("cannot unspork a shred from another clock")
+        if shred.done:
+            return shred
+        if self._resuming is shred:
+            raise TypeError("cannot cancel a shred while it is resuming")
+        self._cancel_shred(shred)
+        return shred
+
+    def _cancel_shred(self, shred):
+        """Mark cancelled, unschedule, stop worker/coro, wake joiners."""
+        if shred._joining is not None:
+            target = shred._joining
+            try:
+                target._joiners.remove(shred)
+            except ValueError:
+                pass
+            shred._joining = None
+        try:
+            self._queue.remove(shred)
+        except ValueError:
+            pass
+        shred.mode = "cancelled"
+        self._live.pop(shred.index, None)
+        if shred.kind == "gen":
+            shred.inbox.put("cancel")
+            if shred.gen is not None:
+                try:
+                    shred.gen.close()
+                except Exception:
+                    pass
+        elif shred.coro is not None:
+            try:
+                shred.coro.close()
+            except Exception:
+                pass
+        self._wake_joiners(shred)
+
+    def _forget_live(self, shred):
+        self._live.pop(shred.index, None)
 
     def run(self, until=None):
         """Run until every shred has finished, or through logical time ``until``."""
@@ -243,6 +316,8 @@ class Clock:
         caller.mode = "advance"
         self._out.put(("advanced", caller, None))
         cmd = caller.inbox.get()
+        if cmd == "cancel":
+            raise _ShredCancelled()
         if cmd != "resume":
             raise RuntimeError(f"torq shred resumed with {cmd!r}")
 
@@ -266,28 +341,36 @@ class Clock:
             self._driving = False
 
     def _resume(self, shred):
-        if shred.kind == "async":
-            self._resume_async(shred)
+        if shred.mode == "cancelled":
             return
-        shred.inbox.put("resume" if shred.mode == "advance" else "run")
-        kind, sender, payload = self._out.get()
-        if sender is not shred:
-            raise RuntimeError("torq scheduler desynchronized")
-        if kind == "error":
-            shred._fail(payload)
-            self._wake_joiners(shred)
-            raise payload
-        if kind == "done":
-            shred.mode = "done"
-            self._wake_joiners(shred)
-            return
-        if kind == "advanced":
-            return
-        if kind == "yielded":
-            shred.mode = "yield"
-            self._accept_yield(shred, payload)
-            return
-        raise RuntimeError(f"torq scheduler saw {kind!r}")
+        self._resuming = shred
+        try:
+            if shred.kind == "async":
+                self._resume_async(shred)
+                return
+            shred.inbox.put("resume" if shred.mode == "advance" else "run")
+            kind, sender, payload = self._out.get()
+            if sender is not shred:
+                raise RuntimeError("torq scheduler desynchronized")
+            if kind == "error":
+                shred._fail(payload)
+                self._forget_live(shred)
+                self._wake_joiners(shred)
+                raise payload
+            if kind == "done":
+                shred.mode = "done"
+                self._forget_live(shred)
+                self._wake_joiners(shred)
+                return
+            if kind == "advanced":
+                return
+            if kind == "yielded":
+                shred.mode = "yield"
+                self._accept_yield(shred, payload)
+                return
+            raise RuntimeError(f"torq scheduler saw {kind!r}")
+        finally:
+            self._resuming = None
 
     def _resume_async(self, shred):
         """Step a coroutine until it awaits Wait/Dur/Join or finishes.
@@ -295,16 +378,20 @@ class Clock:
         Driven by this clock only — never ``asyncio.run`` or the event loop.
         Body exceptions are recorded on the shred, then re-raised (fail-fast).
         """
+        if shred.mode == "cancelled":
+            return
         self._tls.shred = shred
         try:
             try:
                 value = shred.coro.send(None)
             except StopIteration:
                 shred.mode = "done"
+                self._forget_live(shred)
                 self._wake_joiners(shred)
                 return
             except BaseException as exc:
                 shred._fail(exc)
+                self._forget_live(shred)
                 self._wake_joiners(shred)
                 raise
             if isinstance(value, Join):
@@ -348,6 +435,7 @@ class Clock:
             self._schedule_zero(shred)
             return
         target._joiners.append(shred)
+        shred._joining = target
 
     def _wake_joiners(self, shred):
         """Schedule shreds parked on ``shred.join()`` at the current ``now``."""
@@ -356,6 +444,9 @@ class Clock:
             return
         shred._joiners = []
         for joiner in joiners:
+            joiner._joining = None
+            if joiner.mode == "cancelled":
+                continue
             self._schedule_zero(joiner)
 
     def _schedule_normal(self, shred, wake):
@@ -392,6 +483,9 @@ class Clock:
         try:
             while True:
                 cmd = shred.inbox.get()
+                if cmd == "cancel":
+                    # Quiet exit: unspork is never mid-``_resume`` for this shred.
+                    return
                 if cmd != "run":
                     self._out.put(("error", shred, RuntimeError(f"unexpected command {cmd!r}")))
                     return
@@ -400,10 +494,14 @@ class Clock:
                 except StopIteration:
                     self._out.put(("done", shred, None))
                     return
+                except _ShredCancelled:
+                    return
                 except BaseException as exc:
                     self._out.put(("error", shred, exc))
                     return
                 self._out.put(("yielded", shred, value))
+        except _ShredCancelled:
+            return
         except BaseException as exc:
             self._out.put(("error", shred, exc))
         finally:
@@ -435,8 +533,8 @@ class SimClock(Clock):
     ``timescale``. ``timescale`` (default ``1.0``, must be ``>= 0``) scales
     only ``frame``; ``0`` freezes ``frame`` like pause while ``step`` still
     advances. ``reset()`` returns to the origin for replay (hooks stay;
-    pending shreds clear; pause / timescale / ``dt`` unchanged).
-    ``clear_hooks`` / ``off_step`` / ``off_render`` drop registrations
+    pending shreds cancelled via ``unspork``; pause / timescale / ``dt``
+    unchanged). ``clear_hooks`` / ``off_step`` / ``off_render`` drop registrations
     without building a new clock. ``lerp(a, b)`` blends with ``alpha``
     when ``t`` is omitted. No wall clock.
 
@@ -657,17 +755,21 @@ class SimClock(Clock):
         """Return this sim to the origin for a replay loop.
 
         Sets ``now`` to ``Time(0)``, ``tick`` to 0, and clears the frame
-        accumulator (so ``alpha`` is 0). Pending shreds are dropped the same
-        way a fresh clock starts empty. Registered ``on_step`` /
-        ``on_update`` / ``on_render`` hooks stay registered — use
-        ``clear_hooks`` / ``off_step`` / ``off_render`` to drop them.
-        ``paused``, ``timescale``, and ``dt`` are left unchanged.
+        accumulator (so ``alpha`` is 0). Pending shreds are cancelled via the
+        same path as ``unspork`` (gen workers stop; no orphan inbox waits).
+        Registered ``on_step`` / ``on_update`` / ``on_render`` hooks stay
+        registered — use ``clear_hooks`` / ``off_step`` / ``off_render`` to
+        drop them. ``paused``, ``timescale``, and ``dt`` are left unchanged.
         """
         self._guard_hook_mutation("reset")
+        for shred in list(self._live.values()):
+            if not shred.done:
+                self._cancel_shred(shred)
         self._now = Time(0)
         self._tick = 0
         self._acc = Dur(0)
         self._queue.clear()
+        self._live.clear()
         self._next_index = 0
         self._append_seq = 0
         self._out = queue.SimpleQueue()
