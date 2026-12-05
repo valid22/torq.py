@@ -870,5 +870,102 @@ class ProbeMarkTest(unittest.TestCase):
         self.assertEqual(proto.marks, ((Dur(0), "ready"),))
 
 
+class LabPublicErrorsTest(unittest.TestCase):
+    """Public lab constructors, JSON helpers, and typed error messages."""
+
+    def test_stimulus_window_engine_repr_errors(self):
+        with self.assertRaisesRegex(TypeError, "stimulus duration cannot be negative"):
+            Stimulus("x", Dur(0), Dur(-1))
+        with self.assertRaisesRegex(TypeError, "stimulus onset cannot be negative"):
+            Stimulus("x", Dur(-1), Dur(1))
+        with self.assertRaisesRegex(TypeError, "window name must be a non-empty string"):
+            Window("", Dur(0), Dur(1))
+        with self.assertRaisesRegex(TypeError, "window start cannot be negative"):
+            Window("adc", Dur(-1), Dur(1))
+        eng = LabEngine("front")
+        self.assertEqual(repr(eng), "LabEngine('front')")
+        self.assertEqual({eng, LabEngine("front")}, {eng})
+        handle = sensor("mic").probe()
+        handle.to(metric("out"))
+        handle.clear()
+        self.assertEqual(handle.outs, ())
+        self.assertEqual(handle.marks, ())
+        self.assertIn("Sensor('mic'", repr(handle))
+        self.assertEqual(Stimulus("a", Dur(0), Dur(1)), Stimulus("a", Dur(0), Dur(1)))
+        self.assertEqual(Window("w", Dur(0), Dur(1)), Window("w", Dur(0), Dur(1)))
+
+    def test_timeline_json_helpers_errors(self):
+        with self.assertRaisesRegex(TypeError, "dumps_timeline expects a Timeline"):
+            dumps_timeline("nope")
+        with self.assertRaisesRegex(TypeError, "loads_timeline expects a JSON object or dict"):
+            loads_timeline([])
+        with self.assertRaisesRegex(TypeError, "timeline events must be a list"):
+            loads_timeline({"events": {}})
+        with self.assertRaisesRegex(TypeError, "timeline event must be an object"):
+            loads_timeline({"events": [1]})
+        proto = Protocol("p").mark("ready").wait(10 * ms)
+        tl = proto.plan()
+        self.assertEqual(len(tl), len(list(tl)))
+        self.assertEqual(tl.times(), tuple(e.time for e in tl.events))
+        self.assertIn("TimelineEvent", repr(tl.events[0]))
+        roundtrip = loads_timeline(tl.to_json())
+        self.assertEqual(roundtrip.as_dict(), tl.as_dict())
+
+    def test_protocol_session_validation_messages(self):
+        with self.assertRaisesRegex(TypeError, "protocol name must be a string"):
+            Protocol(1)  # type: ignore[arg-type]
+        proto = Protocol("p").wait(10 * ms)
+        with self.assertRaisesRegex(TypeError, "session protocol must be a Protocol"):
+            Session("nope")  # type: ignore[arg-type]
+        with self.assertRaisesRegex(TypeError, "session name must be a string"):
+            Session(proto, name=1)  # type: ignore[arg-type]
+        with self.assertRaisesRegex(TypeError, "cannot wait a negative duration"):
+            Protocol("q").wait(Dur(-1))
+        with self.assertRaisesRegex(TypeError, "mark name must be a non-empty string"):
+            Protocol("q").mark("")
+        with self.assertRaisesRegex(TypeError, "can only extend with a Protocol"):
+            proto.extend("x")  # type: ignore[arg-type]
+        with self.assertRaisesRegex(ValueError, "repeat count must be a positive integer"):
+            proto.times(0)
+
+        clock = Clock()
+        session = Session(proto, name="s")
+        with self.assertRaisesRegex(TypeError, "isi_jitter must be a Dur"):
+            session.run(clock, trials=1, isi_jitter="nope")
+        with self.assertRaisesRegex(TypeError, "isi_jitter bounds cannot be negative"):
+            session.run(clock, trials=1, isi_jitter=(Dur(-1), Dur(1)))
+
+        tl = proto.plan()
+        trial = TrialResult(0, Time(0), tl, tl.events, planned_index=0, isi=Dur(0))
+        self.assertEqual(trial.to_jsonable(), trial.as_dict())
+        self.assertIn("TrialResult", repr(trial))
+        self.assertEqual(
+            trial,
+            TrialResult(0, Time(0), tl, tl.events, planned_index=0, isi=Dur(0)),
+        )
+
+        with self.assertRaisesRegex(ValueError, "trial index must be a non-negative integer"):
+            TrialResult(-1, Time(0), tl, ())
+        with self.assertRaisesRegex(ValueError, "planned_index must be a non-negative integer"):
+            TrialResult(0, Time(0), tl, (), planned_index=-1)
+        with self.assertRaisesRegex(TypeError, "trial isi cannot be negative"):
+            TrialResult(0, Time(0), tl, (), isi=Dur(-1))
+
+    def test_stub_driver_daq_line_errors(self):
+        driver = StubDriver()
+        with self.assertRaisesRegex(TypeError, "line name must be a non-empty string"):
+            driver.set_line("", 1.0)
+        with self.assertRaisesRegex(TypeError, "line name must be a non-empty string"):
+            driver.get_line("")
+        driver.clear()
+        daq = StubDAQ()
+        daq.clear()
+        base = StimulusDriver()
+        self.assertFalse(base.get_line("x"))
+        self.assertIsNone(base.pulse("x"))
+        self.assertEqual(base.active, ())
+        self.assertIsNone(DAQDevice().inject(Time(0), {}))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,5 +1,6 @@
 """Time and Dur. Rational seconds, no wall clock."""
 
+import math
 from fractions import Fraction
 
 _NUMBER = (int, float, Fraction)
@@ -14,7 +15,7 @@ def _format(value: Fraction) -> str:
 def _as_fraction(value, what: str) -> Fraction:
     if isinstance(value, bool) or not isinstance(value, _NUMBER):
         raise TypeError(f"cannot {what} with {type(value).__name__}")
-    if isinstance(value, float) and not value.is_finite():
+    if isinstance(value, float) and not math.isfinite(value):
         raise ValueError("duration must be finite")
     return Fraction(value)
 

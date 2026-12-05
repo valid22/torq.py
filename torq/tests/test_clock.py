@@ -564,6 +564,104 @@ class ClockTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "cannot spork into a closed ShredGroup"):
             g.spork(one())
 
+    def test_join_group_ctor_errors_and_reprs(self):
+        with self.assertRaisesRegex(TypeError, "join target must be a Shred"):
+            Join(object())  # type: ignore[arg-type]
+        with self.assertRaisesRegex(TypeError, "group join requires a ShredGroup"):
+            from torq import GroupJoin
+
+            GroupJoin(object())  # type: ignore[arg-type]
+        with self.assertRaisesRegex(TypeError, "ShredGroup requires a Clock"):
+            ShredGroup(object())  # type: ignore[arg-type]
+
+        clock = Clock()
+        with self.assertRaisesRegex(ValueError, "sample rate must be a positive integer"):
+            Clock(sample_rate=0)
+
+        def one():
+            yield second
+
+        shred = clock.spork(one())
+        self.assertIn("join Shred", repr(shred.join()))
+        self.assertIn("Shred(index=", repr(shred))
+        g = clock.shreds()
+        self.assertIn("ShredGroup", repr(g))
+        self.assertIn("group-join", repr(g.join()))
+        clock.unspork(shred)
+
+        with self.assertRaisesRegex(TypeError, "unspork requires a Shred"):
+            clock.unspork(object())  # type: ignore[arg-type]
+        other = Clock()
+        peer = other.spork(one())
+        with self.assertRaisesRegex(TypeError, "cannot unspork a shred from another clock"):
+            clock.unspork(peer)
+        other.unspork(peer)
+
+        # Plain Clock rejects group-owned sim hooks
+        with clock.shreds() as group:
+            with self.assertRaisesRegex(TypeError, "step hooks require a SimClock"):
+                group.on_step(lambda: None)
+            with self.assertRaisesRegex(TypeError, "render hooks require a SimClock"):
+                group.on_render(lambda: None)
+
+        # Decorator forms on SimClock group
+        from torq import SimClock
+
+        sim = SimClock(second)
+        hits = []
+        with sim.shreds() as g:
+
+            @g.on_step
+            def step_hook():
+                hits.append("s")
+
+            @g.on_update(priority=1)
+            def update_hook():
+                hits.append("u")
+
+            @g.on_render
+            def render_hook():
+                hits.append("r")
+
+            g.spork(one())
+            sim.frame(second)
+        self.assertEqual(hits, ["s", "u", "r"])
+
+        # cancel without clock
+        from torq.clock import Shred
+
+        orphan = Shred(0, kind="gen", handle=iter(()), clock=None)
+        with self.assertRaisesRegex(RuntimeError, "shred has no clock"):
+            orphan.cancel()
+
+    def test_clock_drive_public_errors(self):
+        clock = Clock()
+
+        def from_shred():
+            clock.run()
+            yield second
+
+        clock.spork(from_shred())
+        with self.assertRaisesRegex(TypeError, "cannot run the clock from a shred"):
+            clock.run()
+
+        clock2 = Clock()
+        clock2.advance(second)
+        with self.assertRaisesRegex(TypeError, "cannot run until a time before now"):
+            clock2.run(until=_zero())
+
+        clock3 = Clock()
+
+        async def async_advance():
+            clock3.advance(second)
+
+        with clock3:
+            spork(async_advance)
+        with self.assertRaisesRegex(TypeError, "cannot advance from an async shred"):
+            clock3.run()
+
+        self.assertIn("Clock(now=", repr(Clock()))
+
     def test_two_runs_match(self):
         self.assertEqual(run_two_shreds(Clock()), run_two_shreds(Clock()))
 

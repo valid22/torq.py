@@ -314,6 +314,56 @@ class SharedStoreBusTests(unittest.TestCase):
         self.assertIsInstance(w, SharedWait)
         self.assertNotIsInstance(w, type(second))
 
+    def test_ctor_declare_get_default_and_reprs(self):
+        with self.assertRaisesRegex(TypeError, "Shared requires a Clock"):
+            Shared(object())  # type: ignore[arg-type]
+        clock = Clock()
+        bus = Shared(clock)
+        with self.assertRaisesRegex(TypeError, "declare typ must not be None"):
+            bus.declare("x", None)
+        self.assertEqual(bus.get("missing", "fallback"), "fallback")
+        self.assertIsNone(bus.stamp("missing"))
+        entry = bus.set("x", 1)
+        self.assertIn("SharedValue", repr(entry))
+        ev = bus.emit("t", "p")
+        self.assertIn("SharedEvent", repr(ev))
+        w = bus.once("z")
+        self.assertIn("SharedWait", repr(w))
+        self.assertIn("Shared(", repr(bus))
+
+    def test_fulfill_idempotent_and_cancel_idempotent(self):
+        clock = Clock()
+        bus = Shared(clock)
+        w = bus.once("ping")
+        w._fulfill(bus.emit("ping", 1))
+        w._fulfill("ignored")  # already ready
+        self.assertEqual(w._result.payload, 1)
+        # cancel with no shred / empty bucket removal
+        w2 = SharedWait(bus, "once", "q")
+        w2._bucket = []
+        w2._cancel(object())
+        w2._cancel(object())  # ValueError on second remove → ignored
+
+        # fulfill while shred already cancelled must not reschedule
+        def waiter():
+            yield from bus.wait("gone")
+            yield second
+
+        shred = clock.spork(waiter())
+
+        def peer():
+            yield 10 * ms
+
+        clock.spork(peer())
+        clock.advance(0 * ms)
+        parked = shred._shared_wait
+        clock.unspork(shred)
+        self.assertTrue(shred.cancelled)
+        if parked is not None:
+            parked._fulfill(1)  # cancelled branch
+        clock.run()
+
+
 
 if __name__ == "__main__":
     unittest.main()

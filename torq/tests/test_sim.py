@@ -1117,3 +1117,15 @@ class SimClockTest(unittest.TestCase):
             sim.on_render(lambda: None, priority=True)
         with self.assertRaisesRegex(TypeError, "priority"):
             sim.on_update(priority="high")(lambda: None)
+
+    def test_timescale_and_hook_callable_errors(self):
+        import math
+
+        sim = SimClock(second)
+        with self.assertRaisesRegex(ValueError, "timescale must be finite"):
+            sim.timescale = math.inf
+        with self.assertRaisesRegex(TypeError, "step hook must be callable"):
+            sim.on_step(1)  # type: ignore[arg-type]
+        with self.assertRaisesRegex(TypeError, "render hook must be callable"):
+            sim.on_render("nope")  # type: ignore[arg-type]
+        self.assertIn("SimClock(", repr(sim))

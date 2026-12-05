@@ -280,3 +280,126 @@ class NativeErgoTest(unittest.TestCase):
             spork(one())
         clock2.run()
         self.assertEqual(log, [_zero(), _zero() + second])
+
+
+class ErgoPublicErrorsTest(unittest.TestCase):
+    def test_wait_until_reject_non_dur_time(self):
+        clock = Clock()
+
+        def bad_wait():
+            yield from wait(1)  # type: ignore[arg-type]
+
+        def bad_until():
+            yield from until(1)  # type: ignore[arg-type]
+
+        with clock:
+            spork(bad_wait)
+        with self.assertRaisesRegex(TypeError, "cannot wait a non-dur"):
+            clock.run()
+
+        clock2 = Clock()
+        with clock2:
+            spork(bad_until)
+        with self.assertRaisesRegex(TypeError, "cannot use a non-time"):
+            clock2.run()
+
+    def test_until_past_is_zero_and_every_at_forms(self):
+        clock = Clock()
+        hits = []
+
+        def body():
+            yield second
+            yield from until(_zero())  # already past → zero wait
+            hits.append(now())
+
+        with clock:
+            spork(body)
+        clock.run()
+        self.assertEqual(hits, [_zero() + second])
+
+        # @every on generator function
+        clock2 = Clock()
+        gen_hits = []
+
+        @every(second)
+        def gen_loop():
+            gen_hits.append(now())
+            yield 0 * second
+
+        with clock2:
+            spork(gen_loop)
+        clock2.run(until=_zero() + second)
+        self.assertEqual(gen_hits[:2], [_zero(), _zero() + second])
+
+        # async every + async at
+        clock3 = Clock()
+        async_hits = []
+
+        @every(second)
+        async def async_tick():
+            async_hits.append(now())
+
+        @at(_zero() + 2 * second)
+        async def async_bang():
+            async_hits.append(("bang", now()))
+
+        with clock3:
+            spork(async_tick)
+            spork(async_bang)
+        clock3.run(until=_zero() + 2 * second)
+        self.assertIn(_zero(), async_hits)
+        self.assertIn(("bang", _zero() + 2 * second), async_hits)
+
+        # async at when target already past → zero remaining
+        clock3b = Clock()
+        past_hits = []
+        clock3b.advance(second)
+
+        @at(_zero())
+        async def late_bang():
+            past_hits.append(now())
+
+        with clock3b:
+            spork(late_bang)
+        clock3b.run()
+        self.assertEqual(past_hits, [_zero() + second])
+
+        # generator at
+        clock4 = Clock()
+        ghits = []
+
+        @at(_zero() + second)
+        def gen_bang():
+            ghits.append(now())
+            yield 0 * second
+
+        with clock4:
+            spork(gen_bang)
+        clock4.run()
+        self.assertEqual(ghits, [_zero() + second])
+
+    def test_pat_and_shred_repr_errors(self):
+        with self.assertRaisesRegex(TypeError, "pattern spec must be a string"):
+            Pat(123)  # type: ignore[arg-type]
+        pat = Pat("x - . _", step=None)  # default step; whitespace skipped
+        self.assertEqual(
+            list(pat),
+            [
+                (True, second / 4),
+                (False, second / 4),
+                (False, second / 4),
+                (False, second / 4),
+            ],
+        )
+        self.assertIn("Pat(", repr(pat))
+        with self.assertRaisesRegex(TypeError, "p\\[spec, step\\] expects two items"):
+            _ = p["a", "b", "c"]  # type: ignore[index]
+        self.assertIsInstance(p["x-"], Pat)
+
+        @shred
+        def metro():
+            yield second
+
+        self.assertIn("<shred metro>", repr(metro))
+        call = metro()
+        self.assertIn("<shred-call", repr(call))
