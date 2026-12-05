@@ -13,6 +13,7 @@
 ```python
 from torq import (
     Clock, SimClock, Shred, ShredGroup, Join, GroupJoin, lerp,
+    Shared, SharedValue, SharedEvent, SharedWait,
     Time, Dur, Wait,
     second, ms, samp, minute,
     spork, shreds, now, wait, until, every, at,
@@ -72,6 +73,24 @@ Returned by `Clock.spork` / module `spork`. Body exceptions **fail-fast**: the c
 | --- | --- |
 | `.unspork(shred)` | Cancel: remove from wake queue, stop gen worker / close async coro, wake joiners; **does not** clear `SimClock` hooks |
 | `.shreds()` | Machine-local `ShredGroup` (also module `shreds()` on the current clock) |
+| `.shared()` | Thin `Shared` value/event bus on this clock (also `Shared(clock)`) |
+
+### `Shared` (cross-domain values / events)
+
+Thin typed blackboard + signal bus stamped at logical `now`. Use across audio / MIDI / sim / lab shreds. **Not** a PySim / SimPy capacity `Store` or `Resource` (no slots, no get/put queues, no preemption).
+
+| Member | Meaning |
+| --- | --- |
+| `Shared(clock)` / `clock.shared()` | Bus bound to one clock |
+| `.declare(key, typ)` | Optional `isinstance` gate for later `.set` |
+| `.set(key, value)` / `.get` / `.has` / `.stamp` / `.entry` | Latest-wins value + `Time` of last write |
+| `.wait(key)` | Park until key exists; if already set, continue now → value |
+| `.changed(key)` | Park until the **next** `.set` on key → value |
+| `.emit(topic, payload=None)` | Stamp a `SharedEvent` at `now`; wake `.once` waiters |
+| `.once(topic)` | Park until next emit → `SharedEvent` |
+| `.values()` / `.history()` / `.clear()` | Snapshot; emit log; drop values+log (live waiters stay) |
+
+`yield from bus.wait(...)` / `await bus.once(...)` (and `.changed`) mirror `Join`: same-clock only; `unspork` unregisters waiters; wake is `_schedule_zero` (tail of current `now`).
 
 ### `ShredGroup`
 

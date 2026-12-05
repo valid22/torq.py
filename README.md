@@ -95,11 +95,39 @@ write_wav("beep.wav", buf, engine.sample_rate)
 | --- | --- | --- |
 | **Core clock / shreds** | `Clock`, `Time`, `Dur`, `spork`, `yield` / `await (~d)` | Exact rational time; concurrent shreds in ordinary Python |
 | **Ergonomics** | `with clock:`, `now`, `wait`, `~d`, `t ^ d`, `Pat` / `p["x-x-"]`, `@shred` | Context-local clock; patterns; unary `+` spork |
+| **Shared values / events** | `Shared` / `clock.shared()` | Thin typed keys + emit/once on the logical clock (not a PySim capacity Store) |
 | **Shared patching** | `Flow`, `Node`, `Bound`; `>>`, `@` / `.on`, `.to`, `.send` | Clock/engine bind + explicit handoff/fan-out across domains |
 | **Audio / synth** | `torq.audio.AudioEngine` | In-process UGens + embedded STK (Clarinet…Saxofony, Rhodey/BeeThree FM, ModalBar with `controlChange`, NRev, JCRev, PRCRev, Chorus) on torq.py’s sample clock; `*` gain / `<<` sink patch; offline WAV; optional PortAudio |
 | **MIDI / DMX cues** | `torq.cues.CueSchedule`; `\|` lane tags | Note/CC/program/bend/aftertouch/poly aftertouch/sysex/DMX stamps; `(midi.note(…) \| ch(n)) >> cues` / `(dmx.cue(…) \| u(n)) >> cues`; deterministic `events()`; SMF export (optional `mido`); stub / `mido` / composite sinks |
 | **Sim ticks** | `SimClock(dt)` | Fixed-timestep `step` / accumulator `frame` + `set_dt` / hook `priority` / `pause` / `timescale` / `reset` / `clear_hooks` / `lerp`; `%` grid quantize via `tick(n)` / `sim.grid(n)`; replay-stable |
 | **Lab protocols** | `torq.lab.Protocol` / `Session`; `sensor` / `metric` | Stimuli, DAQ windows, planned `inject` steps, multi-trial sessions with shuffle / ISI jitter; JSON-safe Timeline/session export + Session CSV; `.probe()` / `.mark()` handles (no `%`); stubs |
+
+### Shared values / events
+
+Thin typed keys and signals on the logical clock — cross-domain coordination
+without a PySim capacity `Store` / `Resource`:
+
+```python
+from torq import Clock, Shared, ms, spork
+
+clock = Clock()
+bus = clock.shared()  # or Shared(clock)
+
+def junnu():
+    yield 100 * ms
+    bus.set("cue", "go")
+    bus.emit("hit", 60)
+
+def laddu():
+    yield from bus.wait("cue")     # parks until set; value is "go"
+    ev = yield from bus.once("hit")
+    # ev.payload == 60 at the same now as the emit
+
+with clock:
+    spork(laddu)
+    spork(junnu)
+clock.run()
+```
 
 ### Shared patching
 

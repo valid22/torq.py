@@ -48,6 +48,8 @@ A shred can wait for another on the same clock with `yield from other.join()` (g
 
 Machine-local groups: `async with clock.shreds() as g:` (or `with clock.shreds() as g:` plus `yield from g.join()` for generators). Children use the same `while` / `yield ~d` / `await (~d)` spelling. Fail-fast: the first child failure cancels siblings. Optional `g.on_step` / `g.on_render` on a `SimClock` are unregistered when the group exits.
 
+Cross-domain coordination without a DES capacity layer: `Shared(clock)` / `clock.shared()` holds typed latest-wins values (`set` / `wait` / `changed`) and emit/once events stamped at `now`. junnu can `set("cue", …)` while Laddu `yield from bus.wait("cue")` on the same clock — audio, MIDI, sim, and lab shreds share the bus. This is **not** a PySim `Resource` / `Store`.
+
 ## Public API
 
 ```python

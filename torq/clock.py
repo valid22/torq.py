@@ -14,6 +14,7 @@ import threading
 from fractions import Fraction
 
 from torq.context import clock_scope, current_clock, push_clock, reset_clock
+from torq.shared import Shared, SharedWait
 from torq.types import Dur, Time, minute as _minute, ms as _ms, second as _second
 
 
@@ -258,6 +259,7 @@ class Shred:
         self.exception = None
         self._joiners = []
         self._joining = None
+        self._shared_wait = None
         self.inbox = queue.SimpleQueue()
         self.thread = None
 
@@ -401,6 +403,14 @@ class Clock:
         """Return a machine-local :class:`ShredGroup` on this clock."""
         return ShredGroup(self)
 
+    def shared(self):
+        """Return a thin :class:`~torq.shared.Shared` value/event bus on this clock.
+
+        Typed latest-wins keys and emit/once signals stamped at ``now``.
+        Not a PySim capacity ``Store`` / ``Resource``.
+        """
+        return Shared(self)
+
     def unspork(self, shred):
         """Cancel a shred: drop it from the wake queue and stop its worker.
 
@@ -429,6 +439,9 @@ class Clock:
             except ValueError:
                 pass
             shred._joining = None
+        if shred._shared_wait is not None:
+            shred._shared_wait._cancel(shred)
+            shred._shared_wait = None
         try:
             self._queue.remove(shred)
         except ValueError:
@@ -539,7 +552,7 @@ class Clock:
             self._resuming = None
 
     def _resume_async(self, shred):
-        """Step a coroutine until it awaits Wait/Dur/Join or finishes.
+        """Step a coroutine until it awaits Wait/Dur/Join/SharedWait or finishes.
 
         Driven by this clock only — never ``asyncio.run`` or the event loop.
         Body exceptions are recorded on the shred, then re-raised (fail-fast).
@@ -564,9 +577,14 @@ class Clock:
                 self._park_join(shred, value)
                 shred.mode = "join"
                 return
+            if isinstance(value, SharedWait):
+                self._park_shared(shred, value)
+                shred.mode = "shared"
+                return
             if not isinstance(value, Dur):
                 raise TypeError(
-                    "async shreds may only await (~dur) or shred.join(); "
+                    "async shreds may only await (~dur), shred.join(), "
+                    "or Shared wait/once/changed; "
                     f"got {type(value).__name__}"
                 )
             self._accept_yield(shred, value)
@@ -578,6 +596,10 @@ class Clock:
         if isinstance(value, Join):
             self._park_join(shred, value)
             shred.mode = "join"
+            return
+        if isinstance(value, SharedWait):
+            self._park_shared(shred, value)
+            shred.mode = "shared"
             return
         if not isinstance(value, Dur):
             raise TypeError("cannot yield a non-dur")
@@ -602,6 +624,18 @@ class Clock:
             return
         target._joiners.append(shred)
         shred._joining = target
+
+    def _park_shared(self, shred, wait):
+        """Park ``shred`` on a :class:`~torq.shared.SharedWait` (same clock)."""
+        if wait.shared.clock is not self:
+            raise TypeError("cannot wait on a Shared from another clock")
+        if wait._ready:
+            # SharedWait.__iter__/__await__ normally skips the yield when
+            # already ready; if we still see it, continue at this now.
+            self._schedule_zero(shred)
+            return
+        wait._shred = shred
+        shred._shared_wait = wait
 
     def _wake_joiners(self, shred):
         """Schedule shreds parked on ``shred.join()`` at the current ``now``."""

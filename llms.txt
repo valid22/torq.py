@@ -25,6 +25,7 @@ from torq.audio import AudioEngine
 
 ```python
 from torq import Clock, SimClock, Time, Dur, second, ms, samp, minute, lerp
+from torq import Shared, SharedValue, SharedEvent, SharedWait
 from torq import spork, now, wait, until, every, at, Pat, p, shred
 from torq import Flow, Node, Bound, TickGrid, Quantized, tick
 from torq import is_bind_target, as_bind_target, is_tick_grid, as_tick_grid
@@ -42,6 +43,7 @@ from torq.audio import AudioEngine, write_wav, has_output_device
 
 - One logical `now` (`Time`) shared across domains. Advancing happens via `yield dur`, `await (~dur)`, `advance`, `run`, or `SimClock.step` / `frame`.
 - Never use `time.sleep` / `asyncio.sleep` for timed waits inside shreds.
+- **Shared values/events:** `Shared(clock)` / `clock.shared()` — typed latest-wins `set`/`get`/`wait`/`changed` and `emit`/`once` stamped at `now`. Cross-domain (audio/MIDI/sim/lab). **Not** a PySim/SimPy capacity `Store`/`Resource`. `yield from bus.wait(key)` / `await bus.once(topic)`; cancel unregisters waiters.
 - **Shared patching:** `>>` flow; `x @ clock_or_engine` / `x.on(...)` bind → `Bound`; `x.to(y)` one-hop handoff; `x.send(y, z)` fan-out (≥1 target). `Flow` / `Node` / `Bound` / `is_bind_target` / `as_bind_target` in `torq.ops` (re-exported). Bind targets: `Clock` / `SimClock` / `NativeClock` / `AudioEngine` / `LabEngine`. Style: bind first, then route; parenthesize mixes `(x @ c) >> y`. Keep `with` / `while` / `yield ~d` / `await (~d)` / unary `+`.
 - **Audio:** graph with `>>` / `.to` / `.send` / `@` / `.on`; sugar `(node * g) >> dac` (AudioNode × number → `Gain`) and `dac << src` / `blackhole << src` (`AudioSink` only; ≡ `src >> sink`). `~` wait unchanged. Drive params from shreds; `render_while(clock, until=...)` offline or `play_while` if a device exists. STK instruments/effects (Clarinet…Saxofony, Rhodey/BeeThree FM, ModalBar with `controlChange`/`control_change` values in `[0, 128]`, NRev, JCRev, PRCRev, Chorus) are torq.py UGens on the sample clock.
 - **Cues:** `CueSchedule` stamps MIDI/DMX at logical `now` (note/cc/program_change/pitch_bend/aftertouch/poly_aftertouch/sysex/dmx; `channel_pressure` aliases aftertouch; `polyphonic_aftertouch` aliases poly_aftertouch; sysex is non-empty payload bytes without F0/F7); **lane sugar** `(midi.note(60) | midi.ch(1)) >> cues` / `(dmx.cue({1:255}) | dmx.u(2)) >> cues` — `|` is channel/universe tag only, not general handoff; parenthesize with `>>`; `events()` is deterministic offline; `to_midi`/`save_midi` export SMF when optional `mido` is installed (DMX skipped; default 480 TPB / 500000 µs/beat); live sinks: `StubBackend` (DMX frames + note/program/bend/aftertouch/poly_aftertouch/sysex tracking), `MidoBackend`, `CompositeBackend`.
@@ -53,6 +55,7 @@ from torq.audio import AudioEngine, write_wav, has_output_device
 
 - Framing torq.py as audio-only (it is multi-domain timing first)
 - Leading with a peer language instead of torq.py’s capabilities
+- Treating `Shared` as a SimPy `Store`/`Resource` (it is a thin value/event bus, not capacity)
 - `asyncio.run` / event-loop sleeps as a substitute for shreds
 - Driving logical time from wall clock or audio callback into Python
 - Assuming live PortAudio works on headless VMs — check `has_output_device()`
