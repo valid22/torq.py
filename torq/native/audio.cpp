@@ -14,6 +14,7 @@
 #include "Chorus.h"
 #include "Clarinet.h"
 #include "JCRev.h"
+#include "ModalBar.h"
 #include "NRev.h"
 #include "PRCRev.h"
 #include "Plucked.h"
@@ -57,6 +58,7 @@ enum Kind : int {
     KIND_PRCREV = 22,
     KIND_RHODEY = 23,
     KIND_BEETHREE = 24,
+    KIND_MODALBAR = 25,
 };
 
 enum EnvState : int {
@@ -119,10 +121,11 @@ static bool is_osc(int kind) {
 static bool is_stk_instrument(int kind) {
     return kind == KIND_CLARINET || kind == KIND_BLOWBOTL || kind == KIND_PLUCKED
         || kind == KIND_BRASS || kind == KIND_SAXOFONY
-        || kind == KIND_RHODEY || kind == KIND_BEETHREE;
+        || kind == KIND_RHODEY || kind == KIND_BEETHREE || kind == KIND_MODALBAR;
 }
 
-// Rhodey/BeeThree load sinewave.raw + fwavblnk.raw via STK FileLoop.
+// Rhodey/BeeThree load sinewave.raw + fwavblnk.raw via STK FileLoop;
+// ModalBar loads marmstk1.raw via FileWvIn.
 // Point STK at the vendored rawwaves next to the torq package.
 static bool ensure_stk_rawwave_path() {
     static bool done = false;
@@ -587,7 +590,8 @@ static PyObject* make_stk_instrument(Engine* self, int kind, PyObject* args) {
     }
     // Ensure STK's global rate matches this engine before constructing delay lines.
     stk::Stk::setSampleRate(static_cast<stk::StkFloat>(self->sample_rate));
-    if ((kind == KIND_RHODEY || kind == KIND_BEETHREE) && !ensure_stk_rawwave_path()) {
+    if ((kind == KIND_RHODEY || kind == KIND_BEETHREE || kind == KIND_MODALBAR)
+        && !ensure_stk_rawwave_path()) {
         return nullptr;
     }
     try {
@@ -610,6 +614,8 @@ static PyObject* make_stk_instrument(Engine* self, int kind, PyObject* args) {
             n.instrument = new stk::Rhodey();
         } else if (kind == KIND_BEETHREE) {
             n.instrument = new stk::BeeThree();
+        } else if (kind == KIND_MODALBAR) {
+            n.instrument = new stk::ModalBar();
         }
         if (n.instrument == nullptr) {
             PyErr_SetString(PyExc_RuntimeError, "failed to create STK instrument");
@@ -647,6 +653,9 @@ static PyObject* engine_rhodey(Engine* self, PyObject* args) {
 }
 static PyObject* engine_beethree(Engine* self, PyObject* args) {
     return make_stk_instrument(self, KIND_BEETHREE, args);
+}
+static PyObject* engine_modalbar(Engine* self, PyObject* args) {
+    return make_stk_instrument(self, KIND_MODALBAR, args);
 }
 
 static PyObject* engine_nrev(Engine* self, PyObject* args) {
@@ -1566,6 +1575,7 @@ static PyMethodDef engine_methods[] = {
     {"saxofony", reinterpret_cast<PyCFunction>(engine_saxofony), METH_VARARGS, nullptr},
     {"rhodey", reinterpret_cast<PyCFunction>(engine_rhodey), METH_VARARGS, nullptr},
     {"beethree", reinterpret_cast<PyCFunction>(engine_beethree), METH_VARARGS, nullptr},
+    {"modalbar", reinterpret_cast<PyCFunction>(engine_modalbar), METH_VARARGS, nullptr},
     {"nrev", reinterpret_cast<PyCFunction>(engine_nrev), METH_VARARGS, nullptr},
     {"jcrev", reinterpret_cast<PyCFunction>(engine_jcrev), METH_VARARGS, nullptr},
     {"prcrev", reinterpret_cast<PyCFunction>(engine_prcrev), METH_VARARGS, nullptr},

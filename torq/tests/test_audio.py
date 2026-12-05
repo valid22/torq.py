@@ -337,6 +337,7 @@ class AudioRenderTest(unittest.TestCase):
             ("Saxofony", lambda e, f: e.Saxofony(f)),
             ("Rhodey", lambda e, f: e.Rhodey(f)),
             ("BeeThree", lambda e, f: e.BeeThree(f)),
+            ("ModalBar", lambda e, f: e.ModalBar(f)),
         ):
             with self.subTest(name=name):
                 a = render_inst(factory)
@@ -437,6 +438,38 @@ class AudioRenderTest(unittest.TestCase):
         organ.noteOn(0.5)
         organ.controlChange(4, 64)
         organ.noteOff(0.5)
+
+        # ModalBar preset (CC 16) changes the render deterministically
+        def render_modal(preset):
+            eng = AudioEngine(48_000)
+            bar = eng.ModalBar(220)
+            bar >> eng.Gain(0.4) >> eng.dac
+            clk = Clock(sample_rate=48_000)
+
+            def phrase():
+                # junnu strikes the bar; Laddu flips the modal preset mid-decay.
+                bar.controlChange(16, preset)
+                bar.noteOn(0.7)
+                yield 250 * ms
+                bar.noteOff(0.5)
+                yield 50 * ms
+
+            clk.spork(phrase())
+            return eng.render_while(clk, until=_zero() + 300 * ms)
+
+        marimba = render_modal(0.0)
+        vibes = render_modal(1.0)
+        vibes_again = render_modal(1.0)
+        np.testing.assert_array_equal(vibes, vibes_again)
+        self.assertFalse(np.array_equal(marimba, vibes))
+        self.assertGreater(float(np.max(np.abs(marimba))), 0.01)
+
+        # Stick hardness / position CCs are accepted
+        bar = engine.ModalBar(196)
+        bar.noteOn(0.6)
+        bar.controlChange(2, 80)
+        bar.control_change(4, 40)
+        bar.noteOff(0.5)
 
         # Non-instrument rejects controlChange
         osc = engine.SinOsc(440)

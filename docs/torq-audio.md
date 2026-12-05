@@ -40,7 +40,7 @@ Sample-accurate UGens on the strongly timed language. Timing API from [strongly-
 | Filter | `LPF`, `HPF` |
 | Time | `Delay` (`.delay`, `.mix`, `.feedback`) |
 | Space | `Pan` (`pan` in `[-1, 1]`, constant-power) |
-| STK instruments | `Clarinet`, `BlowBotl`, `Plucked`, `Brass`, `Saxofony`, `Rhodey`, `BeeThree` (`noteOn` / `noteOff`, `.freq`, `controlChange` / `control_change`) |
+| STK instruments | `Clarinet`, `BlowBotl`, `Plucked`, `Brass`, `Saxofony`, `Rhodey`, `BeeThree`, `ModalBar` (`noteOn` / `noteOff`, `.freq`, `controlChange` / `control_change`) |
 | STK effects | `NRev` / `JCRev` / `PRCRev` (`.t60`, `.mix`), `Chorus` (`.depth`, `.frequency`, `.mix`) — mono in → stereo wet |
 | Level / sink | `Gain`, stereo-capable `dac`, `blackhole` |
 
@@ -77,9 +77,9 @@ buf = engine.render_while(clock, until=Time(0) + 700 * ms)
 write_wav("clarinet.wav", buf, engine.sample_rate)
 ```
 
-Also: `engine.BlowBotl(freq)`, `engine.Plucked(freq)`, `engine.Brass(freq)`, `engine.Saxofony(freq)`, `engine.Rhodey(freq)`, `engine.BeeThree(freq)`.
+Also: `engine.BlowBotl(freq)`, `engine.Plucked(freq)`, `engine.Brass(freq)`, `engine.Saxofony(freq)`, `engine.Rhodey(freq)`, `engine.BeeThree(freq)`, `engine.ModalBar(freq)`.
 
-FM voices need the vendored rawwaves under `torq/native/stk/rawwaves/` (`sinewave.raw`, `fwavblnk.raw`); the native bridge sets STK’s rawwave path automatically.
+FM voices need the vendored rawwaves under `torq/native/stk/rawwaves/` (`sinewave.raw`, `fwavblnk.raw`); `ModalBar` needs `marmstk1.raw`. The native bridge sets STK’s rawwave path automatically.
 
 ### STK `controlChange`
 
@@ -118,6 +118,13 @@ FM voices need the vendored rawwaves under `torq/native/stk/rawwaves/` (`sinewav
 | BeeThree | 11 | LFO speed |
 | BeeThree | 1 | LFO depth |
 | BeeThree | 128 | ADSR 2 & 4 target |
+| ModalBar | 2 | Stick hardness |
+| ModalBar | 4 | Stick position |
+| ModalBar | 1 | Vibrato gain |
+| ModalBar | 11 | Vibrato frequency |
+| ModalBar | 8 | Direct stick mix |
+| ModalBar | 128 | Volume (envelope target) |
+| ModalBar | 16 | Modal preset (0–8: Marimba, Vibraphone, Agogo, Wood1, Reso, Wood2, Beats, Two Fixed, Clump) |
 | Plucked | — | no mapped CCs (no-op) |
 
 Laddu breathes the bottle while junnu holds the pitch:
@@ -200,7 +207,7 @@ bottle >> room >> engine.Gain(0.28) >> engine.dac
 
 ### Pattern: wrap another STK instrument
 
-1. Copy the instrument’s `.h` / `.cpp` and transitive deps into `torq/native/stk/` (headers already include the common bases used by Clarinet/BlowBotl/Plucked/Brass/Saxofony/Rhodey/BeeThree; FM also needs `rawwaves/`).
+1. Copy the instrument’s `.h` / `.cpp` and transitive deps into `torq/native/stk/` (headers already include the common bases used by Clarinet/BlowBotl/Plucked/Brass/Saxofony/Rhodey/BeeThree/ModalBar; FM/modal also need `rawwaves/`).
 2. Add a `KIND_*`, construct `new stk::ThatInstr(...)` in `make_stk_instrument`, tick in `pull`.
 3. Expose a thin Python class subclassing `_StkInstrument` with `>>`, `.freq`, `noteOn`/`noteOff`, and `controlChange` when the STK model maps CCs.
 4. Rebuild with `TORQ_NATIVE=1 pip install -e '.[native]'` (or `bash torq/native/build_audio.sh`).
@@ -228,6 +235,33 @@ def phrase():
 with clock:
     spork(phrase)
 buf = engine.render_while(clock, until=Time(0) + 500 * ms)
+```
+
+Laddu flips the modal bar to vibraphone while junnu keeps striking:
+
+```python
+from torq import Clock, Time, ms, spork
+from torq.audio import AudioEngine
+
+engine = AudioEngine(48_000)
+bar = engine.ModalBar(220)
+bar >> engine.Gain(0.35) >> engine.dac
+
+clock = Clock(sample_rate=48_000)
+
+def phrase():
+    bar.controlChange(16, 0)  # marimba
+    bar.noteOn(0.7)
+    yield 200 * ms
+    bar.controlChange(16, 1)  # vibraphone
+    bar.noteOn(0.65)
+    yield 300 * ms
+    bar.noteOff(0.4)
+    yield 100 * ms
+
+with clock:
+    spork(phrase)
+buf = engine.render_while(clock, until=Time(0) + 600 * ms)
 ```
 
 ### Pattern: wrap an STK effect
