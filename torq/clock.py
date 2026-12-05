@@ -367,6 +367,17 @@ class SimClock(Clock):
         """Completed fixed timesteps (with constant ``dt``, ``now == tick * dt`` under ``step``)."""
         return self._tick
 
+    def grid(self, n):
+        """Sim tick/step grid for ``%`` quantize: ``event % sim.grid(4)``.
+
+        Same as module :func:`torq.tick` / :class:`torq.ops.TickGrid`. The
+        ``.tick`` *property* stays the completed-step counter — this factory
+        is the draft's ``sim.tick(n)`` grid spelling without colliding with it.
+        """
+        from torq.ops import tick
+
+        return tick(n)
+
     @property
     def accumulator(self):
         """Leftover ``Dur`` toward the next fixed step (``frame`` only)."""

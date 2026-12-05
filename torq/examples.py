@@ -217,6 +217,27 @@ def run_cue_midi_export(clock):
     return events, mid, skipped
 
 
+def run_sim_grid(sim):
+    """Sim ``%`` grid: junnu steps; Laddu fires only every 4th tick.
+
+    Returns the on-grid tick list so docs/tests can assert ``[4, 8, 12]``.
+    """
+    from torq import Node, tick
+
+    impulse = Node("bot.impulse")
+    throttled = impulse % tick(4)
+    hits = []
+
+    @sim.on_step
+    def laddu():
+        if throttled.due(sim):
+            hits.append(sim.tick)
+            throttled.fire(Node(f"sfx@{sim.tick}"), sim)
+
+    sim.step(12)
+    return hits
+
+
 def run_sim_ticks(sim):
     """Fixed-timestep shred + ``on_step`` hook (expects a ``SimClock``)."""
     log = []

@@ -16,6 +16,7 @@ from torq.examples import (
     run_plus_shred,
     run_shared_patching,
     run_sim_frames,
+    run_sim_grid,
     run_sim_ticks,
     run_spork_from_anywhere,
     run_two_async_shreds,
@@ -138,6 +139,9 @@ class ExamplesTest(unittest.TestCase):
                 ("Laddu", _zero() + 3 * dt, 3),
             ],
         )
+
+    def test_sim_grid_example(self):
+        self.assertEqual(run_sim_grid(SimClock(second / 60)), [4, 8, 12])
 
     def test_sim_frames_example(self):
         dt = second / 60

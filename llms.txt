@@ -26,7 +26,8 @@ from torq.audio import AudioEngine
 ```python
 from torq import Clock, SimClock, Time, Dur, second, ms, samp, minute, lerp
 from torq import spork, now, wait, until, every, at, Pat, p, shred
-from torq import Flow, Node, Bound, is_bind_target, as_bind_target
+from torq import Flow, Node, Bound, TickGrid, Quantized, tick
+from torq import is_bind_target, as_bind_target, is_tick_grid, as_tick_grid
 from torq import Protocol, Session, Stimulus, Window, StubDriver, StubDAQ, StimulusDriver, DAQDevice
 from torq import Sensor, Metric, LabEngine, sensor, metric
 from torq import dumps_timeline, loads_timeline, dumps_session_csv
@@ -41,10 +42,10 @@ from torq.audio import AudioEngine, write_wav, has_output_device
 
 - One logical `now` (`Time`) shared across domains. Advancing happens via `yield dur`, `await (~dur)`, `advance`, `run`, or `SimClock.step` / `frame`.
 - Never use `time.sleep` / `asyncio.sleep` for timed waits inside shreds.
-- **Shared patching (shipped core):** `>>` flow; `x @ clock_or_engine` / `x.on(...)` bind → `Bound`; `x.to(y)` one-hop handoff; `x.send(y, z)` fan-out (≥1 target). `Flow` / `Node` / `Bound` / `is_bind_target` / `as_bind_target` in `torq.ops` (re-exported). Bind targets: `Clock` / `SimClock` / `NativeClock` / `AudioEngine` / `LabEngine`. Style: bind first, then route; parenthesize mixes `(x @ c) >> y`. Keep `with` / `while` / `yield ~d` / `await (~d)` / unary `+`.
+- **Shared patching:** `>>` flow; `x @ clock_or_engine` / `x.on(...)` bind → `Bound`; `x.to(y)` one-hop handoff; `x.send(y, z)` fan-out (≥1 target). `Flow` / `Node` / `Bound` / `is_bind_target` / `as_bind_target` in `torq.ops` (re-exported). Bind targets: `Clock` / `SimClock` / `NativeClock` / `AudioEngine` / `LabEngine`. Style: bind first, then route; parenthesize mixes `(x @ c) >> y`. Keep `with` / `while` / `yield ~d` / `await (~d)` / unary `+`.
 - **Audio:** graph with `>>` / `.to` / `.send` / `@` / `.on`; sugar `(node * g) >> dac` (AudioNode × number → `Gain`) and `dac << src` / `blackhole << src` (`AudioSink` only; ≡ `src >> sink`). `~` wait unchanged. Drive params from shreds; `render_while(clock, until=...)` offline or `play_while` if a device exists. STK instruments/effects (Clarinet…Saxofony, Rhodey/BeeThree FM, ModalBar with `controlChange`/`control_change` values in `[0, 128]`, NRev, JCRev, PRCRev, Chorus) are torq.py UGens on the sample clock.
 - **Cues:** `CueSchedule` stamps MIDI/DMX at logical `now` (note/cc/program_change/pitch_bend/aftertouch/poly_aftertouch/sysex/dmx; `channel_pressure` aliases aftertouch; `polyphonic_aftertouch` aliases poly_aftertouch; sysex is non-empty payload bytes without F0/F7); **lane sugar** `(midi.note(60) | midi.ch(1)) >> cues` / `(dmx.cue({1:255}) | dmx.u(2)) >> cues` — `|` is channel/universe tag only, not general handoff; parenthesize with `>>`; `events()` is deterministic offline; `to_midi`/`save_midi` export SMF when optional `mido` is installed (DMX skipped; default 480 TPB / 500000 µs/beat); live sinks: `StubBackend` (DMX frames + note/program/bend/aftertouch/poly_aftertouch/sysex tracking), `MidoBackend`, `CompositeBackend`.
-- **Sim:** `SimClock(dt)` fixed `step(n)` / `on_step`|`on_update`; `frame(elapsed)` banks `elapsed * timescale`, drains updates then `on_render` with `alpha`; optional `priority` on `on_step`/`on_update`/`on_render` (default `0`; ascending, then registration order); `set_dt(dur)` / writable `.dt` retunes the fixed quantum (keeps accumulator residual; reject non-positive; same shred/re-entry guards as `reset`); `pause`/`resume`/`paused` freeze `step`/`frame`/`run_ticks`; `timescale` (`>= 0`, default `1.0`) scales `frame` only (`0` freezes `frame`; `paused` wins); `reset()` for replay (hooks stay, shreds clear; pause/timescale/`dt` unchanged); `clear_hooks` / `off_step`|`off_update` / `off_render` drop registrations (silent no-op if missing); `lerp(a, b)` uses `alpha` when `t` omitted; see `docs/torq-sim.md`. Remaining domain extra: `%` grids (later).
+- **Sim:** `SimClock(dt)` fixed `step(n)` / `on_step`|`on_update`; `frame(elapsed)` banks `elapsed * timescale`, drains updates then `on_render` with `alpha`; optional `priority` on `on_step`/`on_update`/`on_render` (default `0`; ascending, then registration order); `set_dt(dur)` / writable `.dt` retunes the fixed quantum (keeps accumulator residual; reject non-positive; same shred/re-entry guards as `reset`); `pause`/`resume`/`paused` freeze `step`/`frame`/`run_ticks`; `timescale` (`>= 0`, default `1.0`) scales `frame` only (`0` freezes `frame`; `paused` wins); `reset()` for replay (hooks stay, shreds clear; pause/timescale/`dt` unchanged); `clear_hooks` / `off_step`|`off_update` / `off_render` drop registrations (silent no-op if missing); `lerp(a, b)` uses `alpha` when `t` omitted. Sim sugar: `event % tick(n)` / `event % sim.grid(n)` → `Quantized` (`.due(sim)` every nth positive tick; `.snap_tick` / `.snap_time`; `.fire`); RHS must be `TickGrid` — not `int`/`Dur`/lab windows. Parenthesize `(event @ sim) % tick(4)`. See `docs/torq-sim.md`.
 - **Lab:** `Protocol.plan()` → deterministic offline `Timeline` (stimuli, windows, marks, `inject`); `.run(clock)` fires `StimulusDriver` / `DAQDevice` (stubs or hardware) on the same clock, applying planned `Protocol.inject` via `daq.inject`. `Session` runs N sequential trials with optional ISI, deterministic `shuffle` / `isi_jitter` (`seed` defaults to `0` when RNG needed); arm once; stub `reset` between trials. JSON-safe export: `Timeline.as_dict` / `dumps_timeline` / `loads_timeline`; `Session.to_jsonable()` / `.to_json()` includes `order` / `planned_index` / effective `isi` (rational `Time`/`Dur` strings; non-JSON payloads raise `TypeError`). Wide trial CSV: `Session.to_csv` / `dumps_session_csv` (same snapshot fields; one row per trial). Lab handles: `sensor(name)` / `metric(name)` with `.probe()` / `.mark(...)`; bind via `@` / `.on` to `Clock` or `LabEngine` / `torq.lab.engine(...)`. No `%` for lab windows.
 
 
@@ -60,10 +61,9 @@ from torq.audio import AudioEngine, write_wav, has_output_device
 - `await ~d` without parentheses — must be `await (~d)`
 - Using `*` for fan-out, or `<<` on non-sink UGens
 - Using `|` as general typed handoff (MIDI/DMX only: channel/universe lanes; handoff stays `.to`)
-- Mixing `@` / `*` / `>>` / `<<` / `|` without parentheses
+- Using `%` with bare `int`/`Dur`, or `%` for lab sample windows — use `Window(..., rate=)` / clock bind / `.probe().on(clock)`
+- Mixing `@` / `*` / `%` / `>>` / `<<` / `|` without parentheses
 - Writing `note | ch(1) >> cues` without parentheses — must be `(note | ch(1)) >> cues`
-- Using `%` for lab sample windows — use `Window(..., rate=)` / clock bind / `.probe().on(clock)`
-- Inventing sim `%` grids before that domain extra lands
 
 ## Few-shot: domains
 
@@ -198,6 +198,23 @@ with sim:
 sim.step(3)
 ```
 
+User: “Only fire a sim impulse every 4th tick.”
+
+```python
+from torq import Node, SimClock, second, tick
+
+sim = SimClock(second / 60)
+throttled = Node("bot.impulse") % tick(4)  # or % sim.grid(4)
+hits = []
+
+@sim.on_step
+def laddu():
+    if throttled.due(sim):
+        hits.append(sim.tick)
+
+sim.step(12)  # hits == [4, 8, 12]
+```
+
 User: “Game-style accumulator frame with update and render.”
 
 ```python
@@ -309,7 +326,7 @@ clock.run()
 - docs/api.md — public API (`Flow` / `Node` / `Bound` / `@` / `.on` / `.to` / `.send`)
 - docs/strongly-timed-python.md — semantics
 - docs/torq-examples.md — timing + shared patching snippets
-- docs/torq-sim.md — SimClock step / frame / set_dt / pause / timescale / reset / clear hooks / lerp
+- docs/torq-sim.md — SimClock step / frame / set_dt / pause / timescale / reset / clear hooks / lerp / `%` tick grid
 - docs/torq-cues.md — MIDI / DMX cue schedules
 - docs/torq-lab.md — stimuli / DAQ windows / protocols / multi-trial Session
 - docs/torq-audio.md — UGens / STK / live (UGen `>>` / `.to` / `.send` / `@`)

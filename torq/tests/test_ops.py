@@ -1,4 +1,4 @@
-"""Shared domain operators: @ / .on / .to / .send / >> (+ audio * / <<)."""
+"""Shared domain operators: @ / .on / .to / .send / >> (+ audio * / <<, sim %)."""
 
 import unittest
 
@@ -8,12 +8,18 @@ from torq import (
     Dur,
     Flow,
     Node,
+    Quantized,
     SimClock,
+    TickGrid,
+    Time,
     Wait,
     as_bind_target,
+    as_tick_grid,
     is_bind_target,
+    is_tick_grid,
     ms,
     second,
+    tick,
 )
 from torq.ops import Flow as OpsFlow
 
@@ -262,6 +268,109 @@ class AudioDomainSugarTest(unittest.TestCase):
         bound = osc @ engine
         self.assertIsInstance(bound, Bound)
         self.assertIs((osc * 0.1) >> engine.dac, engine.dac)
+
+
+class SimGridQuantizeTest(unittest.TestCase):
+    """Sim-domain ``%`` only: tick/step grids — not lab windows / plain int modulo."""
+
+    def test_tick_factory_and_sim_grid(self):
+        grid = tick(4)
+        self.assertIsInstance(grid, TickGrid)
+        self.assertEqual(grid.n, 4)
+        self.assertEqual(grid.period, 4)
+        self.assertTrue(is_tick_grid(grid))
+        self.assertIs(as_tick_grid(grid), grid)
+        sim = SimClock(second / 60)
+        self.assertEqual(sim.grid(4), tick(4))
+        self.assertEqual(sim.tick, 0)  # property stays the counter
+        with self.assertRaises(TypeError):
+            tick(True)
+        with self.assertRaises(TypeError):
+            tick(1.5)
+        with self.assertRaises(ValueError):
+            tick(0)
+        with self.assertRaises(ValueError):
+            tick(-2)
+        with self.assertRaises(TypeError):
+            as_tick_grid(4)
+        with self.assertRaises(TypeError):
+            as_tick_grid(100 * ms)
+
+    def test_mod_returns_quantized_and_rejects_non_grid(self):
+        impulse = Node("bot.impulse")
+        q = impulse % tick(2)
+        self.assertIsInstance(q, Quantized)
+        self.assertIs(q.source, impulse)
+        self.assertEqual(q.period, 2)
+        self.assertEqual(q.grid, tick(2))
+        # Plain int / Dur in patching position must not silently mean quantize.
+        with self.assertRaises(TypeError):
+            impulse % 4
+        with self.assertRaises(TypeError):
+            impulse % (2 * second)
+        with self.assertRaises(TypeError):
+            impulse % Dur(1)
+
+    def test_due_every_nth_tick_and_snap(self):
+        sim = SimClock(10 * ms)
+        collision = Node("collision")
+        gated = collision % sim.grid(4)
+        hits = []
+
+        @sim.on_step
+        def laddu():
+            if gated.due(sim):
+                hits.append(sim.tick)
+
+        self.assertFalse(gated.due(sim))  # tick 0
+        sim.step(12)
+        self.assertEqual(hits, [4, 8, 12])
+        self.assertEqual(gated.snap_tick(sim), 12)
+        self.assertEqual(gated.snap_time(sim), Time(0) + (10 * ms) * 12)
+        sim.step(1)  # tick 13
+        self.assertFalse(gated.due(sim))
+        self.assertEqual(gated.snap_tick(sim), 12)
+        self.assertEqual(gated.snap_time(sim), Time(0) + 120 * ms)
+
+    def test_bound_mod_and_fire_handoff(self):
+        sim = SimClock(second / 60)
+        impulse = Node("impulse")
+        sfx = Node("sfx")
+        gated = (impulse @ sim) % tick(3)
+        self.assertIsInstance(gated, Quantized)
+        self.assertIs(gated.source, impulse)
+        self.assertIsNone(gated.fire(sfx, sim))  # tick 0
+        self.assertEqual(impulse.outs, ())
+        sim.step(3)
+        self.assertIs(gated.fire(sfx, sim), sfx)
+        self.assertEqual(impulse.outs, (sfx,))
+        # Structural >> still records even off-grid (gate via due/fire).
+        sim.step(1)
+        off = Node("off")
+        self.assertIs(gated >> off, off)
+        self.assertEqual(impulse.outs, (sfx, off))
+
+    def test_requantize_and_parenthesize_style(self):
+        sim = SimClock(5 * ms)
+        src = Node("a")
+        dst = Node("b")
+        q2 = src % tick(2)
+        q4 = q2 % tick(4)  # new grid on underlying source
+        self.assertEqual(q4.period, 4)
+        self.assertIs(q4.source, src)
+        # Style: bind first / parenthesize mixes with @.
+        bound = (src @ sim) % tick(2)
+        hits = []
+
+        @sim.on_update
+        def junnu():
+            if bound.due(sim):
+                bound.to(dst)
+                hits.append(sim.tick)
+
+        sim.step(6)
+        self.assertEqual(hits, [2, 4, 6])
+        self.assertEqual(src.outs, (dst, dst, dst))
 
 
 if __name__ == "__main__":

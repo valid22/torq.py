@@ -346,9 +346,41 @@ with sim:
 sim.step(3)
 ```
 
+## `%` — tick / step grid quantize
+
+Sim-only sugar: quantize a patch event/stream onto every `n`th fixed tick.
+Right-hand side must be a `TickGrid` from `tick(n)` or `sim.grid(n)` — not a
+bare `int` / `Dur`, and not lab sample windows. Parenthesize mixes with `@`.
+
+```python
+from torq import Node, SimClock, second, tick
+
+sim = SimClock(second / 60)
+impulse = Node("bot.impulse")
+throttled = impulse % tick(4)       # same as impulse % sim.grid(4)
+# (impulse @ sim) % tick(4)         # bind first, then quantize
+
+log = []
+
+@sim.on_step
+def laddu():
+    if throttled.due(sim):          # True at tick 4, 8, 12, …
+        log.append(sim.tick)
+        throttled.fire(Node("sfx"), sim)
+
+sim.step(12)
+# log == [4, 8, 12]
+# throttled.snap_tick(sim) == 12; snap_time uses constant dt from origin
+```
+
+`.tick` remains the completed-step counter; `.grid(n)` is the factory (the
+draft’s `sim.tick(n)` spelling without colliding with that property).
+Structural `.to` / `>>` / `.send` still delegate to the source — gate with
+`.due` / `.fire`.
+
 ## See also
 
-- [api.md](./api.md) — `SimClock` / `lerp` / shared operators
+- [api.md](./api.md) — `SimClock` / `lerp` / shared operators / `tick` / `Quantized`
 - [strongly-timed-python.md](./strongly-timed-python.md) — timing semantics
 - [torq-examples.md](./torq-examples.md) — copy-paste snippets
-- `torq/examples.py` — `run_sim_ticks` / `run_sim_frames` / `run_shared_patching`
+- `torq/examples.py` — `run_sim_ticks` / `run_sim_frames` / `run_sim_grid` / `run_shared_patching`
