@@ -6,6 +6,7 @@ on:
     paths:
       - "docs/**"
       - ".github/workflows/docs-pages.yml"
+      - ".github/scripts/rewrite-mint-pages-base.py"
   workflow_dispatch:
 
 permissions:
@@ -17,6 +18,13 @@ concurrency:
   group: github-pages-docs
   cancel-in-progress: true
 
+# Mintlify rejects --base-path /torq.py (dots not allowed). Export with a
+# sentinel base path, then rewrite to /torq.py for project Pages:
+# https://valid22.github.io/torq.py/
+env:
+  MINT_BASE_SENTINEL: /__TORQ_BASE__
+  PAGES_BASE_PATH: /torq.py
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -27,13 +35,17 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Export Mintlify static site
+      - name: Validate Mintlify docs
         working-directory: docs
-        # mint export rejects --base-path /torq.py (dot in repo name), so we
-        # export at site root and rewrite absolute URLs for project Pages.
-        run: npx -y mint@latest export --output ../export.zip
+        run: |
+          npx -y mint@latest validate
+          npx -y mint@latest broken-links
 
-      - name: Unpack and rewrite for /torq.py project Pages
+      - name: Export Mintlify static site (sentinel base path)
+        working-directory: docs
+        run: npx -y mint@latest export --base-path "$MINT_BASE_SENTINEL" --output ../export.zip
+
+      - name: Unpack, rewrite base path, prepare artifact
         run: |
           set -euo pipefail
           rm -rf site
@@ -42,55 +54,14 @@ jobs:
           # Offline launchers are not used on GitHub Pages.
           rm -f site/serve.js "site/Start Docs.bat" "site/Start Docs.command"
           touch site/.nojekyll
-          python3 <<'PY'
-          from pathlib import Path
-          import re
-
-          root = Path("site")
-          base = "/torq.py"
-          # Rewrite absolute same-origin refs so assets resolve under project Pages.
-          # Mintlify export uses root-absolute paths (e.g. /_mintlify/...).
-          text_suffixes = {
-              ".html", ".js", ".css", ".json", ".xml", ".txt", ".md",
-              ".webmanifest", ".svg",
-          }
-          # Match quoted absolute paths that should be under the project base.
-          pat = re.compile(
-              r'(?P<q>["\'])(?P<p>/(?:_mintlify|logo|favicon|favicons|guides|'
-              r'install|quickstart|reference|index|sitemap|llms|robots)[^"\']*)(?P=q)'
-          )
-
-          def rewrite(text: str) -> str:
-              def sub(m: re.Match) -> str:
-                  path = m.group("p")
-                  if path.startswith(base + "/") or path == base:
-                      return m.group(0)
-                  return f'{m.group("q")}{base}{path}{m.group("q")}'
-
-              text = pat.sub(sub, text)
-              # Common unquoted CSS url(/...)
-              text = re.sub(
-                  r'url\((/[^\)]+)\)',
-                  lambda m: (
-                      m.group(0)
-                      if m.group(1).startswith(base + "/")
-                      else f"url({base}{m.group(1)})"
-                  ),
-                  text,
-              )
-              return text
-
-          changed = 0
-          for path in root.rglob("*"):
-              if not path.is_file() or path.suffix.lower() not in text_suffixes:
-                  continue
-              raw = path.read_text(encoding="utf-8", errors="ignore")
-              new = rewrite(raw)
-              if new != raw:
-                  path.write_text(new, encoding="utf-8")
-                  changed += 1
-          print(f"rewrote {changed} files for base {base}")
-          PY
+          python3 .github/scripts/rewrite-mint-pages-base.py site \
+            --sentinel "$MINT_BASE_SENTINEL" \
+            --base "$PAGES_BASE_PATH"
+          # Sanity: router + assets must target the project path.
+          grep -q "var b=\"${PAGES_BASE_PATH}\"" site/index.html
+          grep -q "\"basePath\":\"${PAGES_BASE_PATH}\"" site/index.html
+          test -d "site/_mintlify/assets"
+          test -f site/favicon.svg
 
       - uses: actions/configure-pages@v5
 
