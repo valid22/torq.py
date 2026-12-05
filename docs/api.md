@@ -93,7 +93,8 @@ Shreds may be generators (`yield dur` or `yield ~dur`) or `async def` driven by 
 
 ### Shared patching operators (`torq.ops` / re-exported)
 
-Cross-domain Python-valid shortcuts. One global meaning each; domain extras (`*` gain, `<<` sinks, `|` lanes, `%` grids, lab `.probe`/`.mark`) are separate later PRs.
+Cross-domain Python-valid shortcuts. One global meaning each. Existing
+`with` / `while` / `yield ~d` / `await (~d)` / unary `+` stay unchanged.
 
 | Form | Meaning |
 | --- | --- |
@@ -106,7 +107,28 @@ Cross-domain Python-valid shortcuts. One global meaning each; domain extras (`*`
 | `Bound` | Result of `@` / `.on`; delegates handoff; proxies attrs |
 | `is_bind_target` / `as_bind_target` | Clock/engine checks (`__torq_bind_target__` / `__torq_engine__`) |
 
-`Clock` / `SimClock` / `NativeClock` and `AudioEngine` are bind targets. Parenthesize mixes with other operators (`(x @ c) >> y`). Existing `with` / `while` / `yield ~d` / `await (~d)` / unary `+` stay unchanged.
+`Clock` / `SimClock` / `NativeClock` and `AudioEngine` are bind targets.
+Parenthesize mixes (`(x @ c) >> y`). Style: bind first, then route.
+
+```python
+from torq import Clock, Node, SimClock, second
+
+clock = Clock()
+kick = Node("kick")
+midi = Node("midi")
+lab = Node("lab")
+
+bound = kick @ clock                 # same as kick.on(clock)
+bound.send(midi, lab)                # fan-out; kick.outs == (midi, lab)
+(kick @ clock).to(midi)              # one-hop; returns the target
+
+sim = SimClock(second / 60)
+pose = Node("bot.pose")
+(pose.on(sim) >> Node("synth.cutoff"))  # sim bind + flow
+```
+
+Audio UGens are `Flow` subclasses: `osc >> gain >> dac`, `osc.to(gain)`,
+`osc.send(a, b)`, `osc @ engine` / `osc.on(clock)`.
 
 ### Native clock
 

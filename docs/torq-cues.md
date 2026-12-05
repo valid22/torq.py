@@ -190,8 +190,40 @@ clock.run()
 - `CueSchedule(clock)` always reads that clock’s `now`.
 - `CueSchedule()` uses the current clock (`with clock:` / inside a shred).
 
+## Shared patching alongside cues
+
+`CueSchedule` stamps MIDI/DMX; lightweight `Node` sketches use the shared
+operators when junnu wants an onset graph that fans out before the stamps.
+Same clock for both:
+
+```python
+from torq import Clock, Node, ms, second, spork
+from torq.cues import CueSchedule
+
+clock = Clock()
+cues = CueSchedule(clock)
+
+kick = Node("kick")
+midi_note = Node("midi.note36")
+dmx_flash = Node("dmx.strobe")
+(kick @ clock).send(midi_note, dmx_flash)   # sketch the fan-out
+# kick.on(clock).to(midi_note)              # one-hop form
+
+def junnu_phrase():
+    cues.note_on(0, 36, 100)                # real stamp at logical now
+    cues.dmx(1, {1: 255})
+    yield 250 * ms
+    cues.note_off(0, 36)
+    yield second
+
+with clock:
+    spork(junnu_phrase)
+clock.run()
+events = cues.events()
+```
+
 ## See also
 
-- [api.md](./api.md) — public surface
-- [torq-examples.md](./torq-examples.md) — timing snippets
+- [api.md](./api.md) — public surface (includes shared operators)
+- [torq-examples.md](./torq-examples.md) — timing + patching snippets
 - [strongly-timed-python.md](./strongly-timed-python.md) — clock semantics

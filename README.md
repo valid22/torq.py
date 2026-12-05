@@ -103,20 +103,43 @@ write_wav("beep.wav", buf, engine.sample_rate)
 
 ### Shared patching
 
+Python-valid shortcuts shared across domains. One meaning each: `>>` flow,
+`@` / `.on(...)` clock-or-engine bind, `.to(...)` one-hop handoff,
+`.send(...)` explicit fan-out. Timing idioms stay (`with` / `while` /
+`yield ~d` / `await (~d)` / unary `+`).
+
+junnu’s kick onset fans out to Laddu’s MIDI note and a lab marker sketch:
+
 ```python
-from torq import Clock, Node
+from torq import Clock, Node, second, spork
 
 clock = Clock()
 kick = Node("kick")
-midi = Node("midi")
-lab = Node("lab")
+midi_note = Node("midi.note36")
+lab_mark = Node("lab.kick")
 
-bound = kick @ clock       # same as kick.on(clock) → Bound
-bound.send(midi, lab)      # explicit fan-out; kick.outs == (midi, lab)
-(kick @ clock).to(midi)    # one-hop handoff; prefer parens when mixing ops
+(kick @ clock).send(midi_note, lab_mark)   # or kick.on(clock).send(...)
+# kick.outs == (midi_note, lab_mark); prefer parens when mixing ops
+
+def junnu_pulse():
+    while True:
+        yield ~(second / 4)                # timing still uses yield ~d
+
+with clock:
+    spork(junnu_pulse)
 ```
 
-UGens use the same vocabulary (`osc >> gain >> dac`, `osc.send(...)`, `osc @ engine`). Domain extras (`*` gain, `<<`, `|` lanes, `%` grids, lab `.probe`/`.mark`) come later.
+Audio UGens share the same vocabulary — bind then route, or chain with `>>`:
+
+```python
+from torq.audio import AudioEngine
+
+engine = AudioEngine(48_000)
+osc = engine.SinOsc(440)
+env = engine.ADSR(0.01, 0.1, 0.3, 0.2)
+(osc @ engine) >> env >> engine.Gain(0.35) >> engine.dac
+env.send(engine.blackhole)                 # tap for metering / dry-run
+```
 
 ### MIDI / DMX cues
 
@@ -242,7 +265,7 @@ session.run(
 | --- | --- |
 | [docs/api.md](docs/api.md) | Public API surface |
 | [docs/strongly-timed-python.md](docs/strongly-timed-python.md) | Timing model & type rules |
-| [docs/torq-examples.md](docs/torq-examples.md) | Copy-paste timing snippets |
+| [docs/torq-examples.md](docs/torq-examples.md) | Copy-paste timing + shared patching snippets |
 | [docs/torq-sim.md](docs/torq-sim.md) | SimClock step / frame / set_dt / pause / timescale / reset / clear hooks / lerp |
 | [docs/torq-cues.md](docs/torq-cues.md) | MIDI / DMX cue schedules |
 | [docs/torq-lab.md](docs/torq-lab.md) | Stimuli, DAQ windows, protocols, multi-trial sessions |

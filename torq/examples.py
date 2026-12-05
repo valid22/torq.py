@@ -8,6 +8,36 @@ from torq.ergo import now, p, shred, spork
 from torq.types import Time, ms, second
 
 
+def run_shared_patching(clock):
+    """Shared operators: bind + fan-out + one-hop; timing still uses ``yield ~d``.
+
+    Returns ``(kick.outs, drums.outs, wakes)`` so docs/tests can assert the
+    patch graph and that junnu’s pulse advanced logical time.
+    """
+    from torq import Node
+
+    kick = Node("kick")
+    midi_note = Node("midi.note36")
+    lab_mark = Node("lab.kick")
+    drums = Node("drums")
+
+    (kick @ clock).send(midi_note, lab_mark)
+    (kick @ clock).to(drums)
+    kick >> drums  # same as .to; records another out hop
+
+    wakes = []
+
+    def junnu_pulse():
+        for _ in range(2):
+            wakes.append(clock.now)
+            yield ~(second / 4)
+
+    with clock:
+        spork(junnu_pulse)
+    clock.run()
+    return kick.outs, drums.outs, wakes
+
+
 def run_metronome(clock):
     """Generator metronome: four hits, half a second apart."""
     hits = []

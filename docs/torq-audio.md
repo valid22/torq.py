@@ -44,10 +44,46 @@ Sample-accurate UGens on the strongly timed language. Timing API from [strongly-
 | STK effects | `NRev` / `JCRev` / `PRCRev` (`.t60`, `.mix`), `Chorus` (`.depth`, `.frequency`, `.mix`) — mono in → stereo wet |
 | Level / sink | `Gain`, stereo-capable `dac`, `blackhole` |
 
-- Connect with `>>` / `.to()`
+- Connect with shared patching: `>>` / `.to()` / `.send(...)` / `@` / `.on(...)`
 - Offline: `render` / `render_dur` / `render_while` — mono `(N,)` or stereo `(N, 2)`
 - Live: PortAudio blocking output via `start` / `play` / `play_while` / `stop`
 - `has_output_device()` — False when the host has no default output device
+
+## Shared patching on UGens
+
+UGens are `Flow` subclasses, so the same core operators work as on `Node`.
+junnu binds the oscillator to the engine, then chains into Laddu’s envelope
+and a metering tap:
+
+```python
+from torq import Clock, Time, ms, spork
+from torq.audio import AudioEngine, write_wav
+
+engine = AudioEngine(48_000)
+osc = engine.SinOsc(440)
+env = engine.ADSR(0.01, 0.1, 0.3, 0.2)
+gain = engine.Gain(0.35)
+
+(osc @ engine) >> env >> gain >> engine.dac   # bind, then route
+env.send(engine.blackhole)                    # fan-out tap (dry-run / meter)
+# same one-hop form: osc.to(env); readable bind: osc.on(engine)
+
+clock = Clock(sample_rate=48_000)
+
+def laddu_meow():
+    env.keyOn()
+    yield 300 * ms
+    env.keyOff()
+    yield 300 * ms
+
+with clock:
+    spork(laddu_meow)
+buf = engine.render_while(clock, until=Time(0) + 600 * ms)
+write_wav("beep.wav", buf, engine.sample_rate)
+```
+
+Parenthesize mixes: `(osc @ engine) >> env`. Binding an UGen to a *different*
+`AudioEngine` raises `TypeError`; clocks are fine (`osc @ clock`).
 
 ## STK backend / torq.py–owned clock
 
