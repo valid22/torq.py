@@ -93,8 +93,10 @@ Shreds may be generators (`yield dur` or `yield ~dur`) or `async def` driven by 
 
 ### Shared patching operators (`torq.ops` / re-exported)
 
-Cross-domain Python-valid shortcuts. One global meaning each. Existing
-`with` / `while` / `yield ~d` / `await (~d)` / unary `+` stay unchanged.
+Cross-domain Python-valid shortcuts. One global meaning each. Audio extras
+(`*` / `<<`) are on UGens below; other domain extras (`|` lanes, `%` grids,
+lab `.probe`/`.mark`) are separate later PRs. Existing `with` / `while` /
+`yield ~d` / `await (~d)` / unary `+` stay unchanged.
 
 | Form | Meaning |
 | --- | --- |
@@ -104,7 +106,7 @@ Cross-domain Python-valid shortcuts. One global meaning each. Existing
 | `x.send(y, z, …)` | Explicit fan-out (requires ≥1 target; returns source) |
 | `Flow` | Base class; subclasses implement `.to` |
 | `Node(name="")` | Lightweight patch node that records `.outs` |
-| `Bound` | Result of `@` / `.on`; delegates handoff; proxies attrs |
+| `Bound` | Result of `@` / `.on`; delegates handoff / `*` gain; proxies attrs |
 | `is_bind_target` / `as_bind_target` | Clock/engine checks (`__torq_bind_target__` / `__torq_engine__`) |
 
 `Clock` / `SimClock` / `NativeClock` and `AudioEngine` are bind targets.
@@ -128,7 +130,8 @@ pose = Node("bot.pose")
 ```
 
 Audio UGens are `Flow` subclasses: `osc >> gain >> dac`, `osc.to(gain)`,
-`osc.send(a, b)`, `osc @ engine` / `osc.on(clock)`.
+`osc.send(a, b)`, `osc @ engine` / `osc.on(clock)`, plus `node * g` → `Gain`
+and `dac << src` / `blackhole << src` (`AudioSink` only).
 
 ### Native clock
 
@@ -206,7 +209,7 @@ Requires built `torq._audio` (PyPI binary wheel, or `TORQ_NATIVE=1 pip install '
 
 | Member | Meaning |
 | --- | --- |
-| `.dac`, `.blackhole` | Sinks |
+| `.dac`, `.blackhole` | `AudioSink` terminals (`sink << source` ≡ `source >> sink`) |
 | `.sample_rate`, `.channels`, `.now_samples` | Engine state |
 | Factories | `SinOsc`, `TriOsc`, `SawOsc`, `SqrOsc`, `Noise`, `Gain`, `ADSR`, `LPF`, `HPF`, `Delay`, `Pan`, `Clarinet`, `BlowBotl`, `Plucked`, `Brass`, `Saxofony`, `Rhodey`, `BeeThree`, `ModalBar`, `NRev`, `JCRev`, `PRCRev`, `Chorus` |
 | `.connect(src, dst)` | Same as `src >> dst` |
@@ -219,6 +222,7 @@ Requires built `torq._audio` (PyPI binary wheel, or `TORQ_NATIVE=1 pip install '
 ### UGen conventions
 
 - Connect: `a >> b >> engine.dac` or `a.to(b)`; fan-out `a.send(b, c)`; bind `a @ engine` / `a.on(clock)`
+- Audio sugar: `node * g` inserts `Gain(g)` (AudioNode × number only; `Dur * n` unchanged); `dac << src` / `blackhole << src` reverse-patch into an `AudioSink`
 - Oscillators / filters / STK: `.freq`
 - `SqrOsc.width`; `Gain.gain`; `Pan.pan`
 - `ADSR.keyOn` / `keyOff` (and snake_case aliases)
@@ -226,7 +230,7 @@ Requires built `torq._audio` (PyPI binary wheel, or `TORQ_NATIVE=1 pip install '
 - STK instruments: `noteOn(amp=0.5)` / `noteOff(amp=0.5)`; `controlChange(number, value)` / `control_change` (`value` in `[0, 128]`; see [torq-audio.md](./torq-audio.md) for per-instrument CC maps)
 - `NRev.t60`, `.mix`; `JCRev.t60`, `.mix`; `PRCRev.t60`, `.mix`; `Chorus.depth`, `.frequency`, `.mix`
 
-Sources (oscs, Noise, STK instruments) do not accept audio inputs. STK effects (`NRev`, `JCRev`, `PRCRev`, `Chorus`) do.
+Sources (oscs, Noise, STK instruments) do not accept audio inputs. STK effects (`NRev`, `JCRev`, `PRCRev`, `Chorus`) do. `AudioNode` is an alias of `UGen`.
 
 ### Helpers
 

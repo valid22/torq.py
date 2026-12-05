@@ -45,6 +45,7 @@ Sample-accurate UGens on the strongly timed language. Timing API from [strongly-
 | Level / sink | `Gain`, stereo-capable `dac`, `blackhole` |
 
 - Connect with shared patching: `>>` / `.to()` / `.send(...)` / `@` / `.on(...)`
+- Audio sugar: `(osc * 0.3) >> dac` inserts a `Gain`; `dac << (noise * 0.05)` patches into an `AudioSink` (`dac` / `blackhole` only). Prefer one patch direction per line. `~` wait tokens stay on durations.
 - Offline: `render` / `render_dur` / `render_while` — mono `(N,)` or stereo `(N, 2)`
 - Live: PortAudio blocking output via `start` / `play` / `play_while` / `stop`
 - `has_output_device()` — False when the host has no default output device
@@ -84,6 +85,21 @@ write_wav("beep.wav", buf, engine.sample_rate)
 
 Parenthesize mixes: `(osc @ engine) >> env`. Binding an UGen to a *different*
 `AudioEngine` raises `TypeError`; clocks are fine (`osc @ clock`).
+
+### Gain / sink sugar
+
+`AudioNode` (`UGen`) × number inserts a `Gain` (not fan-out; `Dur * n` stays
+duration math). `AudioSink` (`dac` / `blackhole`) accepts reverse patch:
+
+```python
+from torq.audio import AudioEngine
+
+engine = AudioEngine(48_000)
+saw = engine.SawOsc(110)
+# node * number → Gain; Dur * number stays duration math
+engine.dac << (saw * 0.2)
+# same graph as: (saw * 0.2) >> engine.dac
+```
 
 ## STK backend / torq.py–owned clock
 
