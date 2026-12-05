@@ -314,6 +314,13 @@ class BeeThree(_StkInstrument):
         super().__init__(engine, engine._raw.beethree(_as_float(freq, "freq")))
 
 
+class ModalBar(_StkInstrument):
+    """STK resonant bar (marimba / vibraphone / etc. via controlChange preset)."""
+
+    def __init__(self, engine: "AudioEngine", freq: float = 220.0):
+        super().__init__(engine, engine._raw.modalbar(_as_float(freq, "freq")))
+
+
 class NRev(UGen):
     """STK NRev reverberator (mono in → stereo wet). ``t60`` is decay time in seconds."""
 
@@ -539,6 +546,9 @@ class AudioEngine:
 
     def BeeThree(self, freq: float = 220.0) -> BeeThree:
         return BeeThree(self, freq)
+
+    def ModalBar(self, freq: float = 220.0) -> ModalBar:
+        return ModalBar(self, freq)
 
     def NRev(self, t60: float = 1.0, mix: float = 0.5) -> NRev:
         return NRev(self, t60, mix)
