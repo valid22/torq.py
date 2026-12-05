@@ -831,5 +831,47 @@ class LaneTagTest(unittest.TestCase):
         self.assertIsInstance((note(60) | ch(0)) >> CueSchedule(Clock()), CueEvent)
 
 
+class CuePublicErrorsTest(unittest.TestCase):
+    def test_channel_universe_builders_and_range(self):
+        with self.assertRaises(TypeError):
+            ch(True)  # type: ignore[arg-type]
+        with self.assertRaises(ValueError):
+            ch(-1)
+        with self.assertRaises(ValueError):
+            ch(16)
+        with self.assertRaises(TypeError):
+            u(True)  # type: ignore[arg-type]
+        with self.assertRaises(ValueError):
+            u(-1)
+        self.assertEqual(ch(3).channel, 3)
+        self.assertEqual(u(2).universe, 2)
+
+    def test_midi_factory_range_messages(self):
+        from torq.cues import cc, pitch_bend
+
+        with self.assertRaisesRegex(TypeError, "midi note"):
+            note(True)  # type: ignore[arg-type]
+        with self.assertRaisesRegex(ValueError, "midi note"):
+            note(128)
+        with self.assertRaisesRegex(ValueError, "velocity"):
+            note(60, velocity=128)
+        with self.assertRaisesRegex(ValueError, "controller"):
+            cc(128, 0)
+        with self.assertRaisesRegex(ValueError, "pitch bend"):
+            pitch_bend(20000)
+
+    def test_schedule_backend_clear_repr(self):
+        clock = Clock()
+        cues = CueSchedule(clock)
+        stub = StubBackend()
+        cues.backend = stub
+        cues.note_on(0, 60, 100)
+        cues.clear()
+        self.assertEqual(list(cues.events()), [])
+        stub.note_on(0, 60, 100)
+        stub.clear()
+        self.assertEqual(stub.active_notes(), frozenset())
+
+
 if __name__ == "__main__":
     unittest.main()

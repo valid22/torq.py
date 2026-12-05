@@ -125,6 +125,101 @@ class SharedStoreBusTests(unittest.TestCase):
         clock.run()
         self.assertEqual(got, [(Time(0) + 10 * ms, "ok")])
 
+    def test_async_wait_and_changed(self):
+        clock = Clock()
+        bus = Shared(clock)
+        seen = []
+
+        async def waiter():
+            v = await bus.wait("ready")
+            seen.append(("wait", clock.now, v))
+            v2 = await bus.changed("ready")
+            seen.append(("changed", clock.now, v2))
+
+        async def writer():
+            await (~(20 * ms))
+            bus.set("ready", 1)
+            await (~(30 * ms))
+            bus.set("ready", 2)
+
+        clock.spork(waiter())
+        clock.spork(writer())
+        clock.run()
+        self.assertEqual(
+            seen,
+            [
+                ("wait", Time(0) + 20 * ms, 1),
+                ("changed", Time(0) + 50 * ms, 2),
+            ],
+        )
+
+    def test_entry_returns_shared_value(self):
+        clock = Clock()
+        bus = Shared(clock)
+        self.assertIsNone(bus.entry("missing"))
+        written = bus.set("bpm", 96)
+        entry = bus.entry("bpm")
+        self.assertIs(entry, written)
+        self.assertIsInstance(entry, SharedValue)
+        self.assertEqual(entry.key, "bpm")
+        self.assertEqual(entry.value, 96)
+        self.assertEqual(entry.time, Time(0))
+
+    def test_once_fans_out_registration_order(self):
+        clock = Clock()
+        bus = Shared(clock)
+        order = []
+
+        def make(name):
+            def shred():
+                ev = yield from bus.once("hit")
+                order.append((name, ev.payload))
+
+            return shred
+
+        clock.spork(make("a")())
+        clock.spork(make("b")())
+
+        def emitter():
+            bus.emit("hit", "meow")
+            yield second
+
+        clock.spork(emitter())
+        clock.run()
+        self.assertEqual(order, [("a", "meow"), ("b", "meow")])
+
+    def test_cancel_unregisters_once_and_changed(self):
+        clock = Clock()
+        bus = Shared(clock)
+
+        def once_waiter():
+            yield from bus.once("boom")
+            yield second
+
+        def changed_waiter():
+            yield from bus.changed("level")
+            yield second
+
+        once_shred = clock.spork(once_waiter())
+        changed_shred = clock.spork(changed_waiter())
+
+        def peer():
+            yield 10 * ms
+
+        clock.spork(peer())
+        clock.advance(0 * ms)
+        self.assertIs(once_shred.mode, "shared")
+        self.assertIs(changed_shred.mode, "shared")
+        clock.unspork(once_shred)
+        clock.unspork(changed_shred)
+        self.assertEqual(bus._once_waiters.get("boom", []), [])
+        self.assertEqual(bus._changed_waiters.get("level", []), [])
+        bus.emit("boom", 1)
+        bus.set("level", 9)
+        clock.run()
+        self.assertTrue(once_shred.cancelled)
+        self.assertTrue(changed_shred.cancelled)
+
     def test_same_now_waiter_order(self):
         clock = Clock()
         bus = Shared(clock)
@@ -218,6 +313,56 @@ class SharedStoreBusTests(unittest.TestCase):
         w = bus.once("x")
         self.assertIsInstance(w, SharedWait)
         self.assertNotIsInstance(w, type(second))
+
+    def test_ctor_declare_get_default_and_reprs(self):
+        with self.assertRaisesRegex(TypeError, "Shared requires a Clock"):
+            Shared(object())  # type: ignore[arg-type]
+        clock = Clock()
+        bus = Shared(clock)
+        with self.assertRaisesRegex(TypeError, "declare typ must not be None"):
+            bus.declare("x", None)
+        self.assertEqual(bus.get("missing", "fallback"), "fallback")
+        self.assertIsNone(bus.stamp("missing"))
+        entry = bus.set("x", 1)
+        self.assertIn("SharedValue", repr(entry))
+        ev = bus.emit("t", "p")
+        self.assertIn("SharedEvent", repr(ev))
+        w = bus.once("z")
+        self.assertIn("SharedWait", repr(w))
+        self.assertIn("Shared(", repr(bus))
+
+    def test_fulfill_idempotent_and_cancel_idempotent(self):
+        clock = Clock()
+        bus = Shared(clock)
+        w = bus.once("ping")
+        w._fulfill(bus.emit("ping", 1))
+        w._fulfill("ignored")  # already ready
+        self.assertEqual(w._result.payload, 1)
+        # cancel with no shred / empty bucket removal
+        w2 = SharedWait(bus, "once", "q")
+        w2._bucket = []
+        w2._cancel(object())
+        w2._cancel(object())  # ValueError on second remove → ignored
+
+        # fulfill while shred already cancelled must not reschedule
+        def waiter():
+            yield from bus.wait("gone")
+            yield second
+
+        shred = clock.spork(waiter())
+
+        def peer():
+            yield 10 * ms
+
+        clock.spork(peer())
+        clock.advance(0 * ms)
+        parked = shred._shared_wait
+        clock.unspork(shred)
+        self.assertTrue(shred.cancelled)
+        if parked is not None:
+            parked._fulfill(1)  # cancelled branch
+        clock.run()
+
 
 
 if __name__ == "__main__":

@@ -373,5 +373,86 @@ class SimGridQuantizeTest(unittest.TestCase):
         self.assertEqual(src.outs, (dst, dst, dst))
 
 
+class OpsPublicErrorsTest(unittest.TestCase):
+    """Remaining public ops constructors, repr/hash, and typed error messages."""
+
+    def test_tick_grid_eq_hash_repr(self):
+        a = tick(4)
+        b = tick(4)
+        c = tick(8)
+        self.assertEqual(a, b)
+        self.assertNotEqual(a, c)
+        self.assertIs(a.__eq__(4), NotImplemented)
+        self.assertEqual({a, b}, {a})
+        self.assertEqual(repr(a), "tick(4)")
+
+    def test_bound_and_quantized_ctor_errors(self):
+        clock = Clock()
+        with self.assertRaisesRegex(TypeError, "Bound source must be a Flow"):
+            Bound(object(), clock)  # type: ignore[arg-type]
+        with self.assertRaisesRegex(TypeError, "Quantized source must be a Flow"):
+            Quantized(object(), tick(2))  # type: ignore[arg-type]
+        self.assertIn("Bound(", repr(Node("x") @ clock))
+        self.assertIn("%", repr(Node("y") % tick(2)))
+
+    def test_node_name_clear_and_none_handoff(self):
+        with self.assertRaisesRegex(TypeError, "node name must be str"):
+            Node(1)  # type: ignore[arg-type]
+        named = Node("kick")
+        bare = Node()
+        self.assertEqual(repr(named), "Node('kick')")
+        self.assertEqual(repr(bare), "Node()")
+        named.to(bare)
+        self.assertEqual(named.outs, (bare,))
+        named.clear()
+        self.assertEqual(named.outs, ())
+        with self.assertRaisesRegex(TypeError, "cannot hand off to None"):
+            named.to(None)
+
+    def test_quantized_due_snap_errors_and_send(self):
+        q = Node("hit") % tick(2)
+        with self.assertRaisesRegex(TypeError, "cannot test grid due"):
+            q.due(object())
+        with self.assertRaisesRegex(TypeError, "cannot snap grid"):
+            q.snap_tick(object())
+
+        class NegTick:
+            tick = -1
+            dt = second
+
+        with self.assertRaisesRegex(ValueError, "sim tick must be non-negative"):
+            q.snap_tick(NegTick())
+
+        class NoDt:
+            tick = 4
+
+        with self.assertRaisesRegex(TypeError, "cannot snap time"):
+            q.snap_time(NoDt())
+
+        sim = SimClock(10 * ms)
+        bound_q = q.on(sim)
+        self.assertIsInstance(bound_q, Bound)
+        a, b = Node("a"), Node("b")
+        self.assertIs(q.send(a, b), q)
+        self.assertEqual(q.source.outs, (a, b))
+        # __getattr__ proxies to source
+        self.assertEqual(q.name, "hit")
+
+    def test_send_notimplemented_target(self):
+        class Stubborn(Flow):
+            def to(self, target):
+                return NotImplemented
+
+        with self.assertRaisesRegex(TypeError, "cannot send from Stubborn"):
+            Stubborn().send(Node("x"))
+
+    def test_flow_rshift_notimplemented(self):
+        class Stubborn(Flow):
+            def to(self, target):
+                return NotImplemented
+
+        self.assertIs(Stubborn().__rshift__(Node("x")), NotImplemented)
+
+
 if __name__ == "__main__":
     unittest.main()
