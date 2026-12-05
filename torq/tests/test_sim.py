@@ -411,20 +411,45 @@ class SimClockTest(unittest.TestCase):
             yield second
             log.append(("should-not-run", sim.now))
 
-        sim.spork(junnu())
+        shred = sim.spork(junnu())
         sim.step(1)
         self.assertEqual(
             log,
             [("junnu", _zero()), ("after-yield", _zero() + second)],
         )
-        # junnu is pending for a later wake; reset drops the queue.
+        # junnu is pending for a later wake; reset cancels via unspork path.
         sim.reset()
         self.assertEqual(sim.now, Time(0))
         self.assertEqual(sim.tick, 0)
         self.assertIsNone(sim.next_wake)
+        self.assertTrue(shred.cancelled)
+        self.assertEqual(sim._live, {})
+        thread = shred.thread
+        thread.join(timeout=1.0)
+        self.assertFalse(thread.is_alive())
         log.clear()
         sim.step(2)
         self.assertEqual(log, [])
+
+    def test_unspork_keeps_sim_hooks(self):
+        sim = SimClock(second)
+        hits = []
+
+        @sim.on_step
+        def laddu_hook():
+            hits.append(sim.tick)
+
+        def forever():
+            while True:
+                yield second
+
+        shred = sim.spork(forever())
+        sim.step(1)
+        self.assertEqual(hits, [1])
+        sim.unspork(shred)
+        self.assertTrue(shred.cancelled)
+        sim.step(2)
+        self.assertEqual(hits, [1, 2, 3])
 
     def test_lerp_uses_alpha_when_t_omitted(self):
         sim = SimClock(second)

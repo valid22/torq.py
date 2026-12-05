@@ -5,7 +5,7 @@ import time
 import unittest
 from pathlib import Path
 
-from torq import Clock, Join, Time, minute, ms, samp, second, spork
+from torq import Clock, Join, Time, minute, ms, now, samp, second, spork
 from torq.examples import run_metronome, run_two_shreds
 
 
@@ -370,6 +370,84 @@ class ClockTest(unittest.TestCase):
                 ("b", _zero() + second),
             ],
         )
+
+    def test_unspork_removes_pending_gen_shred(self):
+        clock = Clock()
+        log = []
+
+        def forever():
+            while True:
+                log.append(clock.now)
+                yield second
+
+        shred = clock.spork(forever())
+        clock.advance(second)
+        self.assertEqual(log, [_zero(), _zero() + second])
+        clock.unspork(shred)
+        self.assertTrue(shred.cancelled)
+        self.assertTrue(shred.done)
+        self.assertFalse(shred.failed)
+        self.assertIsNone(clock.next_wake)
+        self.assertEqual(clock._live, {})
+        thread = shred.thread
+        thread.join(timeout=1.0)
+        self.assertFalse(thread.is_alive())
+        clock.advance(2 * second)
+        self.assertEqual(log, [_zero(), _zero() + second])
+
+    def test_cancel_alias_and_idempotent(self):
+        clock = Clock()
+
+        def one():
+            yield second
+            yield second
+
+        shred = clock.spork(one())
+        shred.cancel()
+        self.assertTrue(shred.cancelled)
+        shred.cancel()
+        clock.unspork(shred)
+        self.assertIsNone(clock.next_wake)
+
+    def test_unspork_wakes_joiners_without_failure(self):
+        clock = Clock()
+        log = []
+
+        def worker():
+            yield 10 * second
+
+        def boss(peer):
+            log.append("wait")
+            yield from peer.join()
+            log.append("after")
+            log.append(peer.cancelled)
+
+        peer = clock.spork(worker())
+        clock.spork(boss(peer))
+        clock.advance(0 * second)  # run both at t=0: worker yields, boss parks
+        self.assertEqual(log, ["wait"])
+        clock.unspork(peer)
+        clock.run()
+        self.assertEqual(log, ["wait", "after", True])
+
+    def test_unspork_async_pending(self):
+        clock = Clock()
+        log = []
+
+        async def forever():
+            while True:
+                log.append(now())
+                await (~second)
+
+        with clock:
+            shred = spork(forever)
+        clock.advance(second)
+        self.assertEqual(log, [_zero(), _zero() + second])
+        clock.unspork(shred)
+        self.assertTrue(shred.cancelled)
+        self.assertIsNone(clock.next_wake)
+        clock.advance(2 * second)
+        self.assertEqual(log, [_zero(), _zero() + second])
 
     def test_two_runs_match(self):
         self.assertEqual(run_two_shreds(Clock()), run_two_shreds(Clock()))
