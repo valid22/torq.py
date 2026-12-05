@@ -1,8 +1,11 @@
 """Sample-accurate UGens on Torque's logical clock.
 
-ChucK's ``=>`` is not valid Python. Connections use ``>>`` (and ``.to()``)::
+ChucK's ``=>`` is not valid Python. Connections use shared patching ops::
 
     osc >> pan >> dac
+    osc.to(pan)
+    osc.send(pan, engine.blackhole)
+    osc @ engine          # bind; same as osc.on(engine)
 
 The native graph (``torq._audio``) owns sample rendering. Offline mono and
 stereo render always work. Live PortAudio output works when a device exists;
@@ -16,6 +19,7 @@ from array import array
 from fractions import Fraction
 from pathlib import Path
 
+from torq.ops import Bound, Flow, as_bind_target
 from torq.types import Dur, Time
 
 try:
@@ -36,8 +40,14 @@ def _as_float(value, what: str) -> float:
     return float(value)
 
 
-class UGen:
-    """One node in an ``AudioEngine`` graph."""
+class UGen(Flow):
+    """One node in an ``AudioEngine`` graph.
+
+    Inherits shared ``>>`` / ``.to`` / ``.send`` / ``@`` / ``.on`` from
+    :class:`torq.ops.Flow`. ``.to`` / ``>>`` connect inside this engine;
+    ``.send`` fans out to several UGens; ``@`` / ``.on`` bind a clock or
+    this engine (binding a *different* ``AudioEngine`` raises ``TypeError``).
+    """
 
     __slots__ = ("engine", "id")
 
@@ -45,7 +55,7 @@ class UGen:
         self.engine = engine
         self.id = node_id
 
-    def __rshift__(self, other: "UGen") -> "UGen":
+    def to(self, other: "UGen") -> "UGen":
         if not isinstance(other, UGen):
             return NotImplemented
         if other.engine is not self.engine:
@@ -53,8 +63,11 @@ class UGen:
         self.engine.connect(self, other)
         return other
 
-    def to(self, other: "UGen") -> "UGen":
-        return self >> other
+    def on(self, clock_or_engine):
+        target = as_bind_target(clock_or_engine)
+        if getattr(target, "__torq_engine__", False) and target is not self.engine:
+            raise TypeError("cannot bind ugen to a different audio engine")
+        return Bound(self, target)
 
     def __repr__(self):
         return f"{type(self).__name__}(id={self.id})"
@@ -461,6 +474,10 @@ def _reshape_render(raw: bytes, n_samples: int, channels: int):
 
 class AudioEngine:
     """Offline (and optional live) mono/stereo graph at a fixed sample rate."""
+
+    # Valid right-hand side for shared ``@`` / ``.on(...)`` binding.
+    __torq_engine__ = True
+    __torq_bind_target__ = True
 
     def __init__(self, sample_rate: int = 48000, channels: int = 1):
         if channels not in (1, 2):

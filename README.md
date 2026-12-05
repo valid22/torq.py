@@ -95,11 +95,28 @@ write_wav("beep.wav", buf, engine.sample_rate)
 | --- | --- | --- |
 | **Core clock / shreds** | `Clock`, `Time`, `Dur`, `spork`, `yield` / `await (~d)` | Exact rational time; concurrent shreds in ordinary Python |
 | **Ergonomics** | `with clock:`, `now`, `wait`, `~d`, `t ^ d`, `Pat` / `p["x-x-"]`, `@shred` | Context-local clock; patterns; unary `+` spork |
+| **Shared patching** | `Flow`, `Node`, `Bound`; `>>`, `@` / `.on`, `.to`, `.send` | Clock/engine bind + explicit handoff/fan-out across domains (extras later) |
 | **Audio / synth** | `torq.audio.AudioEngine` | In-process UGens + embedded STK (Clarinet…Saxofony, Rhodey/BeeThree FM, ModalBar with `controlChange`, NRev, JCRev, PRCRev, Chorus) on torq.py’s sample clock; offline WAV; optional PortAudio |
 | **MIDI / DMX cues** | `torq.cues.CueSchedule` | Note/CC/program/bend/aftertouch/poly aftertouch/sysex/DMX stamps; deterministic `events()`; SMF/`MidiFile` export via `to_midi`/`save_midi` (optional `mido`; DMX skipped); stub frames / `mido` / composite live sinks |
 | **Sim ticks** | `SimClock(dt)` | Fixed-timestep `step` / accumulator `frame` + `set_dt` / hook `priority` / `pause` / `timescale` / `reset` / `clear_hooks` / `lerp`; replay-stable |
 | **Lab protocols** | `torq.lab.Protocol` / `Session` | Stimuli, DAQ windows, planned `inject` steps, multi-trial sessions with shuffle / ISI jitter; JSON-safe Timeline/session export + Session CSV; stubs |
 
+### Shared patching
+
+```python
+from torq import Clock, Node
+
+clock = Clock()
+kick = Node("kick")
+midi = Node("midi")
+lab = Node("lab")
+
+bound = kick @ clock       # same as kick.on(clock) → Bound
+bound.send(midi, lab)      # explicit fan-out; kick.outs == (midi, lab)
+(kick @ clock).to(midi)    # one-hop handoff; prefer parens when mixing ops
+```
+
+UGens use the same vocabulary (`osc >> gain >> dac`, `osc.send(...)`, `osc @ engine`). Domain extras (`*` gain, `<<`, `|` lanes, `%` grids, lab `.probe`/`.mark`) come later.
 
 ### MIDI / DMX cues
 

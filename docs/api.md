@@ -17,6 +17,7 @@ from torq import (
     second, ms, samp, minute,
     spork, now, wait, until, every, at,
     Pat, p, shred, ShredFn, ShredCall,
+    Flow, Node, Bound, is_bind_target, as_bind_target,
     current_clock,
     Protocol, Session, TrialResult, Stimulus, Window, Timeline, TimelineEvent,
     StimulusDriver, DAQDevice, SampleRecord,
@@ -89,6 +90,23 @@ At each fixed boundary: shreds at that `now` (creation order), then update hooks
 | `@shred` / `ShredFn` / `ShredCall` | Enables unary `+` / `+fn(...)` spork for decorated callables — not required for async |
 
 Shreds may be generators (`yield dur` or `yield ~dur`) or `async def` driven by torq.py (not `asyncio.run`).
+
+### Shared patching operators (`torq.ops` / re-exported)
+
+Cross-domain Python-valid shortcuts. One global meaning each; domain extras (`*` gain, `<<` sinks, `|` lanes, `%` grids, lab `.probe`/`.mark`) are separate later PRs.
+
+| Form | Meaning |
+| --- | --- |
+| `a >> b` | Stream / signal / event flow (left-associative) |
+| `x @ c` / `x.on(c)` | Bind `x` to clock or engine `c` → `Bound` |
+| `x.to(y)` | Explicit one-hop handoff |
+| `x.send(y, z, …)` | Explicit fan-out (requires ≥1 target; returns source) |
+| `Flow` | Base class; subclasses implement `.to` |
+| `Node(name="")` | Lightweight patch node that records `.outs` |
+| `Bound` | Result of `@` / `.on`; delegates handoff; proxies attrs |
+| `is_bind_target` / `as_bind_target` | Clock/engine checks (`__torq_bind_target__` / `__torq_engine__`) |
+
+`Clock` / `SimClock` / `NativeClock` and `AudioEngine` are bind targets. Parenthesize mixes with other operators (`(x @ c) >> y`). Existing `with` / `while` / `yield ~d` / `await (~d)` / unary `+` stay unchanged.
 
 ### Native clock
 
@@ -178,7 +196,7 @@ Requires built `torq._audio` (PyPI binary wheel, or `TORQ_NATIVE=1 pip install '
 
 ### UGen conventions
 
-- Connect: `a >> b >> engine.dac` or `a.to(b)`
+- Connect: `a >> b >> engine.dac` or `a.to(b)`; fan-out `a.send(b, c)`; bind `a @ engine` / `a.on(clock)`
 - Oscillators / filters / STK: `.freq`
 - `SqrOsc.width`; `Gain.gain`; `Pan.pan`
 - `ADSR.keyOn` / `keyOff` (and snake_case aliases)
