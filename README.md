@@ -8,7 +8,7 @@
 
 `now` advances only when shreds yield a duration (or you `advance` / `run` / `SimClock.step` / `frame`). No wall-clock sleep for logical waits. Timing, cues, sim, and lab are pure-Python; optional native `_vm` / `_audio` ship as binary wheels when available.
 
-> **Status:** research / alpha (`0.2.x`). APIs may evolve. PyPI project **`torqpy`**; import **`torq`**; brand **torq.py**.
+> **Status:** research / alpha (`0.4.x`). APIs may evolve. PyPI project **`torqpy`**; import **`torq`**; brand **torq.py**.
 
 ## Install
 
