@@ -471,6 +471,26 @@ class SimClockTest(unittest.TestCase):
         sim.step(2)
         self.assertEqual(hits, [1])
 
+    def test_shred_group_owned_render_hooks_cleared_on_exit(self):
+        sim = SimClock(second)
+        renders = []
+
+        with sim.shreds() as g:
+
+            @g.on_render
+            def laddu_draw():
+                renders.append(sim.tick)
+
+            def one():
+                yield second
+
+            g.spork(one())
+            sim.frame(second)
+            self.assertEqual(renders, [1])
+
+        sim.frame(second)
+        self.assertEqual(renders, [1])
+
     def test_lerp_uses_alpha_when_t_omitted(self):
         sim = SimClock(second)
         seen = []

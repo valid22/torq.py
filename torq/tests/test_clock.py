@@ -553,6 +553,17 @@ class ClockTest(unittest.TestCase):
                 raise RuntimeError("leave")
         self.assertTrue(child.cancelled)
 
+    def test_shred_group_rejects_spork_after_close(self):
+        clock = Clock()
+
+        def one():
+            yield second
+
+        with clock.shreds() as g:
+            g.spork(one())
+        with self.assertRaisesRegex(RuntimeError, "cannot spork into a closed ShredGroup"):
+            g.spork(one())
+
     def test_two_runs_match(self):
         self.assertEqual(run_two_shreds(Clock()), run_two_shreds(Clock()))
 
