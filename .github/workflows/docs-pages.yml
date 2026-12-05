@@ -63,6 +63,16 @@ jobs:
           test -d "site/_mintlify/assets"
           test -f site/favicon.svg
 
+      - name: Require GitHub Pages (Actions source)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if ! gh api "repos/${GITHUB_REPOSITORY}/pages" >/dev/null 2>&1; then
+            echo "::error title=GitHub Pages not enabled::Open Settings → Pages → Build and deployment → Source: GitHub Actions, then re-run this workflow. Export/rewrite already succeeded; only Pages enablement is missing."
+            exit 1
+          fi
+
       - uses: actions/configure-pages@v5
 
       - uses: actions/upload-pages-artifact@v3
