@@ -40,6 +40,8 @@ The waiting shred with the earliest wake time runs next. When two shreds wake at
 
 `Clock.run()` runs until every shred has finished. `Clock.run(until=t)` runs every shred whose wake time is at or before the `Time` `t`, then leaves `now` at `t`. `Clock.advance(dur)` moves `now` forward by that `Dur` and runs every shred that comes due on the way. All three follow the same queue, so the trace depends on spork order and yielded durations, not on which form advanced the clock.
 
+If a shred body raises, the drive **fail-fast** aborts: the original exception propagates out of `run` / `advance` / a sim tick, and the shred records it on `Shred.exception` with `mode == "error"` (so `.failed` / `.done` are true). Sibling shreds may still be queued. Scheduler rejects (illegal yield, non-`Dur` await) raise without marking a body failure.
+
 ## Public API
 
 ```python

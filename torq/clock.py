@@ -33,7 +33,13 @@ def _as_generator(obj):
 
 
 class Shred:
-    """One shred on a clock. ``index`` is the creation order."""
+    """One shred on a clock. ``index`` is the creation order.
+
+    When the shred body raises, the drive aborts (fail-fast) after recording
+    the exception on ``exception`` and setting ``mode`` to ``"error"``.
+    Normal completion sets ``mode`` to ``"done"``. Scheduler rejects
+    (illegal yield / non-``Dur`` await) raise without marking a body failure.
+    """
 
     def __init__(self, index, *, kind, handle):
         self.index = index
@@ -45,11 +51,26 @@ class Shred:
         self.tail = False
         self.order = index
         self.mode = "yield" if kind == "gen" else "async"
+        self.exception = None
         self.inbox = queue.SimpleQueue()
         self.thread = None
 
+    @property
+    def done(self):
+        """True after normal finish or a recorded body failure."""
+        return self.mode in ("done", "error")
+
+    @property
+    def failed(self):
+        """True when the shred body raised (see ``exception``)."""
+        return self.exception is not None
+
+    def _fail(self, exc):
+        self.exception = exc
+        self.mode = "error"
+
     def __repr__(self):
-        return f"Shred(index={self.index}, kind={self.kind!r})"
+        return f"Shred(index={self.index}, kind={self.kind!r}, mode={self.mode!r})"
 
 
 class Clock:
@@ -206,6 +227,7 @@ class Clock:
         if sender is not shred:
             raise RuntimeError("torq scheduler desynchronized")
         if kind == "error":
+            shred._fail(payload)
             raise payload
         if kind == "done":
             shred.mode = "done"
@@ -222,6 +244,7 @@ class Clock:
         """Step a coroutine until it awaits Wait/Dur or finishes.
 
         Driven by this clock only — never ``asyncio.run`` or the event loop.
+        Body exceptions are recorded on the shred, then re-raised (fail-fast).
         """
         self._tls.shred = shred
         try:
@@ -230,6 +253,9 @@ class Clock:
             except StopIteration:
                 shred.mode = "done"
                 return
+            except BaseException as exc:
+                shred._fail(exc)
+                raise
             if not isinstance(value, Dur):
                 raise TypeError(
                     "async shreds may only await (~dur) (Wait); "
