@@ -98,6 +98,10 @@ clock.run()
 
 The low-level API stays: generators, `yield` a `Dur`, `clock.spork`, `clock.run`. The ergonomics layer adds a current clock, wait helpers, operators, and optional async spelling. It does not remake another language’s syntax and does not use `asyncio`’s event loop.
 
+Shared patching (`>>`, `@` / `.on(...)`, `.to(...)`, `.send(...)` on `Flow` /
+`Node` / UGens) is additive to these timing idioms — same logical clock, no
+new parser. See [api.md](./api.md) and [torq-examples.md](./torq-examples.md).
+
 ### Current clock
 
 `with clock:` sets a context-local current clock (`contextvars`). Nested clocks push and pop. `clock.run` / `clock.advance` also push for the drive. Module-level helpers bind to whatever is current:

@@ -314,9 +314,41 @@ with sim:
 Pass an explicit `t` anytime (no current clock required):
 `lerp(0, 8, 0.5) == 4.0`.
 
+## Shared patching on `SimClock`
+
+`SimClock` is a bind target for `@` / `.on(...)`. junnu sketches a pose →
+cutoff flow and a collision fan-out while the fixed-timestep loop runs:
+
+```python
+from torq import Node, SimClock, second, spork, now
+
+sim = SimClock(second / 60)
+
+pose = Node("bot.pose")
+(pose @ sim).to(Node("synth.cutoff"))       # or pose.on(sim) >> …
+
+hit = Node("collision")
+hit.on(sim).send(Node("click"), Node("midi60"), Node("hits"))
+
+log = []
+
+def junnu():
+    while True:
+        log.append(("junnu", sim.now))
+        yield sim.dt
+
+@sim.on_step
+def laddu_hook():
+    log.append(("Laddu", now(), sim.tick))
+
+with sim:
+    spork(junnu)
+sim.step(3)
+```
+
 ## See also
 
-- [api.md](./api.md) — `SimClock` / `lerp` table
+- [api.md](./api.md) — `SimClock` / `lerp` / shared operators
 - [strongly-timed-python.md](./strongly-timed-python.md) — timing semantics
 - [torq-examples.md](./torq-examples.md) — copy-paste snippets
-- `torq/examples.py` — `run_sim_ticks` / `run_sim_frames`
+- `torq/examples.py` — `run_sim_ticks` / `run_sim_frames` / `run_shared_patching`

@@ -14,6 +14,7 @@ from torq.examples import (
     run_metronome_await,
     run_pattern,
     run_plus_shred,
+    run_shared_patching,
     run_sim_frames,
     run_sim_ticks,
     run_spork_from_anywhere,
@@ -27,6 +28,20 @@ def _zero():
 
 
 class ExamplesTest(unittest.TestCase):
+    def test_shared_patching_example(self):
+        from torq import Node
+
+        kick_outs, drums_outs, wakes = run_shared_patching(Clock())
+        self.assertEqual(len(kick_outs), 4)  # send×2 + to + >>
+        self.assertEqual(kick_outs[0].name, "midi.note36")
+        self.assertEqual(kick_outs[1].name, "lab.kick")
+        self.assertEqual(kick_outs[2].name, "drums")
+        self.assertEqual(kick_outs[3].name, "drums")
+        self.assertEqual(drums_outs, ())
+        self.assertEqual(wakes, [_zero(), _zero() + second / 4])
+        # Nodes in outs are real Flow targets
+        self.assertTrue(all(isinstance(n, Node) for n in kick_outs))
+
     def test_generator_and_async_metronome_match(self):
         g = run_metronome(Clock())
         a = run_metronome_await(Clock())

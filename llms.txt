@@ -38,8 +38,8 @@ from torq.audio import AudioEngine, write_wav, has_output_device
 
 - One logical `now` (`Time`) shared across domains. Advancing happens via `yield dur`, `await (~dur)`, `advance`, `run`, or `SimClock.step` / `frame`.
 - Never use `time.sleep` / `asyncio.sleep` for timed waits inside shreds.
-- **Shared patching:** `>>` flow; `x @ clock_or_engine` / `x.on(...)` bind; `x.to(y)` one-hop handoff; `x.send(y, z)` fan-out. `Flow` / `Node` / `Bound` in `torq.ops`. Keep `with` / `while` / `yield ~d` / `await (~d)` / unary `+`. Domain extras (`*` gain, `<<`, `|` lanes, `%` grids, lab `.probe`/`.mark`) are later PRs — do not invent them yet.
-- **Audio:** graph with `>>` / `.to` / `.send` / `@`, drive params from shreds, `render_while(clock, until=...)` offline or `play_while` if a device exists. STK instruments/effects (Clarinet…Saxofony, Rhodey/BeeThree FM, ModalBar with `controlChange`/`control_change` values in `[0, 128]`, NRev, JCRev, PRCRev, Chorus) are torq.py UGens on the sample clock.
+- **Shared patching (shipped core):** `>>` flow; `x @ clock_or_engine` / `x.on(...)` bind → `Bound`; `x.to(y)` one-hop handoff; `x.send(y, z)` fan-out (≥1 target). `Flow` / `Node` / `Bound` / `is_bind_target` / `as_bind_target` in `torq.ops` (re-exported). Bind targets: `Clock` / `SimClock` / `NativeClock` / `AudioEngine`. Style: bind first, then route; parenthesize mixes `(x @ c) >> y`. Keep `with` / `while` / `yield ~d` / `await (~d)` / unary `+`. Do not invent domain extras (`*` gain, `<<`, `|` lanes, `%` grids, lab `.probe`/`.mark`) — not shipped.
+- **Audio:** graph with `>>` / `.to` / `.send` / `@` / `.on`, drive params from shreds, `render_while(clock, until=...)` offline or `play_while` if a device exists. STK instruments/effects (Clarinet…Saxofony, Rhodey/BeeThree FM, ModalBar with `controlChange`/`control_change` values in `[0, 128]`, NRev, JCRev, PRCRev, Chorus) are torq.py UGens on the sample clock.
 - **Cues:** `CueSchedule` stamps MIDI/DMX at logical `now` (note/cc/program_change/pitch_bend/aftertouch/poly_aftertouch/sysex/dmx; `channel_pressure` aliases aftertouch; `polyphonic_aftertouch` aliases poly_aftertouch; sysex is non-empty payload bytes without F0/F7); `events()` is deterministic offline; `to_midi`/`save_midi` export SMF when optional `mido` is installed (DMX skipped; default 480 TPB / 500000 µs/beat); live sinks: `StubBackend` (DMX frames + note/program/bend/aftertouch/poly_aftertouch/sysex tracking), `MidoBackend`, `CompositeBackend`.
 - **Sim:** `SimClock(dt)` fixed `step(n)` / `on_step`|`on_update`; `frame(elapsed)` banks `elapsed * timescale`, drains updates then `on_render` with `alpha`; optional `priority` on `on_step`/`on_update`/`on_render` (default `0`; ascending, then registration order); `set_dt(dur)` / writable `.dt` retunes the fixed quantum (keeps accumulator residual; reject non-positive; same shred/re-entry guards as `reset`); `pause`/`resume`/`paused` freeze `step`/`frame`/`run_ticks`; `timescale` (`>= 0`, default `1.0`) scales `frame` only (`0` freezes `frame`; `paused` wins); `reset()` for replay (hooks stay, shreds clear; pause/timescale/`dt` unchanged); `clear_hooks` / `off_step`|`off_update` / `off_render` drop registrations (silent no-op if missing); `lerp(a, b)` uses `alpha` when `t` omitted; see `docs/torq-sim.md`.
 - **Lab:** `Protocol.plan()` → deterministic offline `Timeline` (stimuli, windows, marks, `inject`); `.run(clock)` fires `StimulusDriver` / `DAQDevice` (stubs or hardware) on the same clock, applying planned `Protocol.inject` via `daq.inject`. `Session` runs N sequential trials with optional ISI, deterministic `shuffle` / `isi_jitter` (`seed` defaults to `0` when RNG needed); arm once; stub `reset` between trials. JSON-safe export: `Timeline.as_dict` / `dumps_timeline` / `loads_timeline`; `Session.to_jsonable()` / `.to_json()` includes `order` / `planned_index` / effective `isi` (rational `Time`/`Dur` strings; non-JSON payloads raise `TypeError`). Wide trial CSV: `Session.to_csv` / `dumps_session_csv` (same snapshot fields; one row per trial).
@@ -62,16 +62,35 @@ from torq.audio import AudioEngine, write_wav, has_output_device
 User: “Bind a patch node to a clock, then fan out.”
 
 ```python
-from torq import Clock, Node
+from torq import Clock, Node, ms, second, spork
 
 clock = Clock()
 kick = Node("kick")
-midi = Node("midi")
-lab = Node("lab")
+midi_note = Node("midi.note36")
+lab_mark = Node("lab.kick")
 
-bound = kick @ clock          # or kick.on(clock)
-bound.send(midi, lab)         # explicit fan-out; kick.outs == (midi, lab)
-# style: bind first, then route — parenthesize mixes: (kick @ clock) >> midi
+(kick @ clock).send(midi_note, lab_mark)   # or kick.on(clock).send(...)
+# kick.outs == (midi_note, lab_mark); parenthesize mixes: (kick @ clock) >> midi_note
+
+def junnu_pulse():
+    while True:
+        yield ~(second / 4)
+
+with clock:
+    spork(junnu_pulse)
+```
+
+User: “Sim pose drives a synth cutoff sketch; collision fans out.”
+
+```python
+from torq import Node, SimClock, second
+
+sim = SimClock(second / 60)
+pose = Node("bot.pose")
+(pose @ sim).to(Node("synth.cutoff"))
+
+hit = Node("collision")
+hit.on(sim).send(Node("click"), Node("midi60"), Node("hits"))
 ```
 
 User: “Two concurrent pulses, then a beep.”
@@ -83,7 +102,8 @@ from torq.audio import AudioEngine, write_wav
 engine = AudioEngine(48_000)
 osc = engine.SinOsc(440)
 env = engine.ADSR(0.005, 0.05, 0.2, 0.1)
-osc >> env >> engine.Gain(0.3) >> engine.dac
+(osc @ engine) >> env >> engine.Gain(0.3) >> engine.dac
+env.send(engine.blackhole)   # metering tap via fan-out
 clock = Clock(sample_rate=48_000)
 
 def pulse(period_ms, who):
@@ -246,13 +266,14 @@ clock.run()
 
 ## Docs to read
 
-- README.md — multi-domain overview + hello per domain
-- docs/api.md — public API
+- README.md — multi-domain overview + hello per domain (includes shared patching)
+- docs/api.md — public API (`Flow` / `Node` / `Bound` / `@` / `.on` / `.to` / `.send`)
 - docs/strongly-timed-python.md — semantics
-- docs/torq-examples.md — snippets
+- docs/torq-examples.md — timing + shared patching snippets
 - docs/torq-sim.md — SimClock step / frame / set_dt / pause / timescale / reset / clear hooks / lerp
 - docs/torq-cues.md — MIDI / DMX cue schedules
 - docs/torq-lab.md — stimuli / DAQ windows / protocols / multi-trial Session
-- docs/torq-audio.md — UGens / STK / live
+- docs/torq-audio.md — UGens / STK / live (UGen `>>` / `.to` / `.send` / `@`)
 - docs/compare.md — peers (related systems; never the headline)
 - docs/torq-ugen-roadmap.md — coverage plan
+- `torq/examples.py` — `run_shared_patching` and domain demos

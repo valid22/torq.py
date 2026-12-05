@@ -321,6 +321,42 @@ rec.by_channel["mic"]
 rec.as_dict()   # JSON-safe; same shape as daq.buffers[name][-1]
 ```
 
+## Shared patching with lab sketches
+
+`Protocol` / `Session` own the timeline; `Node` sketches use shared operators
+when junnu wants a sensor → sim → audio/lights handoff beside the protocol:
+
+```python
+from torq import Clock, Node, ms
+from torq.lab import Protocol, StubDAQ, StubDriver
+
+clock = Clock()
+temp = Node("temp_c")
+ambient = Node("ambient_temp")
+(temp @ clock).to(ambient)                  # one-hop into the sim sketch
+ambient.send(Node("pad.depth"), Node("warm.fade"))
+
+proto = (
+    Protocol("meow-trial")
+    .window("adc", duration=100 * ms, channels=("mic",), rate=1000, advance=False)
+    .stimulus(
+        "meow",
+        duration=20 * ms,
+        onset=25 * ms,
+        payload={"who": "Laddu", "line": "ttl0"},
+        advance=False,
+    )
+    .wait(100 * ms)
+)
+timeline, fired = proto.run(
+    clock,
+    driver=StubDriver(lines=("ttl0",)),
+    daq=StubDAQ(sample_rate=1000),
+)
+```
+
+Readable bind: `temp.on(clock)`. Fan-out stays `.send(...)`.
+
 ## Hardware later
 
 Subclass `StimulusDriver` and `DAQDevice` (or replace the stub methods) for your

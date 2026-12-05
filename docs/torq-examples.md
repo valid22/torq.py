@@ -9,6 +9,7 @@ from torq import (
     Clock, SimClock, Time, Dur, Wait,
     second, ms, samp, minute,
     spork, now, wait, until, every, at, shred, Pat, p,
+    Flow, Node, Bound,
 )
 ```
 
@@ -146,6 +147,48 @@ with clock:
 clock.run()
 ```
 
+## Shared patching (`>>` / `@` / `.on` / `.to` / `.send`)
+
+Cross-domain shortcuts from `torq.ops` (re-exported). junnu binds a kick
+node to the clock, then fans the onset to Laddu’s MIDI sketch and a lab
+marker — timing still uses `yield ~d`:
+
+```python
+from torq import Clock, Node, second, spork
+
+clock = Clock()
+kick = Node("kick")
+midi_note = Node("midi.note36")
+lab_mark = Node("lab.kick")
+
+(kick @ clock).send(midi_note, lab_mark)   # same as kick.on(clock).send(...)
+assert kick.outs == (midi_note, lab_mark)
+
+# one-hop handoff / flow (parenthesize when mixing with @)
+drums = Node("drums")
+(kick @ clock).to(drums)
+kick >> drums
+
+def junnu_pulse():
+    while True:
+        yield ~(second / 4)
+
+with clock:
+    spork(junnu_pulse)
+```
+
+Sim bind + route, same vocabulary:
+
+```python
+from torq import Node, SimClock, second
+
+sim = SimClock(second / 60)
+pose = Node("bot.pose")
+(pose.on(sim) >> Node("synth.cutoff"))
+```
+
+Runnable helper: `torq.examples.run_shared_patching`.
+
 ## Operators cheat sheet
 
 | Spelling | Meaning |
@@ -156,6 +199,9 @@ clock.run()
 | `p["x-x-", step]` / `Pat(...)` | step pattern |
 | `+fn` / `+fn(...)` after `@shred` | spork on current clock |
 | `spork(fn)` | spork gen or async; no decorator needed |
+| `a >> b` / `a.to(b)` | stream / signal / event flow (handoff) |
+| `x @ c` / `x.on(c)` | bind to clock or engine → `Bound` |
+| `x.send(y, z, …)` | explicit fan-out (≥1 target) |
 
 ## Run until / advance
 
