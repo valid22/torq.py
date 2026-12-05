@@ -10,9 +10,9 @@ Lab: ``Protocol``, ``Session``, ``Stimulus``, ``Window`` for timed stimuli and
 DAQ windows (see ``torq.lab``).
 """
 
-from torq.clock import Clock, Join, Shred, SimClock, lerp
+from torq.clock import Clock, GroupJoin, Join, Shred, ShredGroup, SimClock, lerp
 from torq.context import current_clock
-from torq.ergo import Pat, ShredCall, ShredFn, at, every, now, p, shred, spork, until, wait
+from torq.ergo import Pat, ShredCall, ShredFn, at, every, now, p, shred, shreds, spork, until, wait
 from torq.lab import (
     DAQDevice,
     LabEngine,
@@ -55,6 +55,7 @@ __all__ = [
     "DAQDevice",
     "Dur",
     "Flow",
+    "GroupJoin",
     "Join",
     "LabEngine",
     "Metric",
@@ -68,6 +69,7 @@ __all__ = [
     "Shred",
     "ShredCall",
     "ShredFn",
+    "ShredGroup",
     "SimClock",
     "Stimulus",
     "StimulusDriver",
@@ -100,6 +102,7 @@ __all__ = [
     "second",
     "sensor",
     "shred",
+    "shreds",
     "spork",
     "tick",
     "until",

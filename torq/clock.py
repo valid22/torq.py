@@ -69,6 +69,168 @@ class Join:
         return f"<join Shred(index={self.target.index})>"
 
 
+class GroupJoin:
+    """Join every child in a :class:`ShredGroup` (fail-fast).
+
+    ``yield from group.join()`` / ``await group.join()``. On the first child
+    failure, cancels remaining siblings and re-raises.
+    """
+
+    __slots__ = ("group",)
+
+    def __init__(self, group):
+        if not isinstance(group, ShredGroup):
+            raise TypeError("group join requires a ShredGroup")
+        self.group = group
+
+    def __iter__(self):
+        yield from self._join_all()
+
+    def __await__(self):
+        yield from self._join_all()
+
+    def _join_all(self):
+        group = self.group
+        error = None
+        for child in list(group.children):
+            if child.failed:
+                error = child.exception
+                break
+            if child.done:
+                continue
+            try:
+                yield from child.join()
+            except BaseException as exc:
+                error = exc
+                break
+            if child.failed:
+                error = child.exception
+                break
+        if error is not None:
+            group._cancel_children()
+            raise error
+
+    def __repr__(self):
+        return f"<group-join n={len(self.group.children)}>"
+
+
+class ShredGroup:
+    """Machine-local group of shreds on one clock.
+
+    Spork children with ``group.spork(...)``. Default policy is **fail-fast**:
+    ``async with`` / ``group.join()`` waits for children; the first failure
+    cancels siblings and re-raises. Sync ``with`` tracks children and owned
+    sim hooks (cleared on exit); on exception exit it cancels children. Generators
+    that need to wait should ``yield from group.join()`` before leaving the
+    block. Does not invent a second DES process API.
+    """
+
+    def __init__(self, clock):
+        if not isinstance(clock, Clock):
+            raise TypeError("ShredGroup requires a Clock")
+        self.clock = clock
+        self._children = []
+        self._owned_hooks = []  # ("step"|"render", fn)
+        self._closed = False
+
+    @property
+    def children(self):
+        """Shreds sporked into this group (creation order)."""
+        return tuple(self._children)
+
+    def spork(self, obj):
+        """Spork on the group's clock and track the shred as a child."""
+        if self._closed:
+            raise RuntimeError("cannot spork into a closed ShredGroup")
+        shred = self.clock.spork(obj)
+        self._children.append(shred)
+        return shred
+
+    def join(self):
+        """Wait for all children (fail-fast). ``yield from`` / ``await``."""
+        return GroupJoin(self)
+
+    def _cancel_children(self):
+        for child in list(self._children):
+            if not child.done:
+                self.clock.unspork(child)
+
+    def _register_owned_hook(self, kind, fn, *, priority=0):
+        clock = self.clock
+        if kind == "step":
+            if not hasattr(clock, "on_step"):
+                raise TypeError("step hooks require a SimClock")
+            clock.on_step(fn, priority=priority)
+        elif kind == "render":
+            if not hasattr(clock, "on_render"):
+                raise TypeError("render hooks require a SimClock")
+            clock.on_render(fn, priority=priority)
+        else:
+            raise ValueError(f"unknown hook kind {kind!r}")
+        self._owned_hooks.append((kind, fn))
+        return fn
+
+    def on_step(self, fn=None, *, priority=0):
+        """Register a sim step hook owned by this group (cleared on exit)."""
+        if fn is None:
+            def decorator(hook):
+                return self.on_step(hook, priority=priority)
+
+            return decorator
+        return self._register_owned_hook("step", fn, priority=priority)
+
+    def on_update(self, fn=None, *, priority=0):
+        """Alias for ``on_step`` (game-loop naming)."""
+        return self.on_step(fn, priority=priority)
+
+    def on_render(self, fn=None, *, priority=0):
+        """Register a sim render hook owned by this group (cleared on exit)."""
+        if fn is None:
+            def decorator(hook):
+                return self.on_render(hook, priority=priority)
+
+            return decorator
+        return self._register_owned_hook("render", fn, priority=priority)
+
+    def _clear_owned_hooks(self):
+        clock = self.clock
+        for kind, fn in self._owned_hooks:
+            if kind == "step" and hasattr(clock, "off_step"):
+                clock.off_step(fn)
+            elif kind == "render" and hasattr(clock, "off_render"):
+                clock.off_render(fn)
+        self._owned_hooks.clear()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        try:
+            if exc_type is not None:
+                self._cancel_children()
+        finally:
+            self._clear_owned_hooks()
+            self._closed = True
+        return False
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb):
+        try:
+            if exc_type is not None:
+                self._cancel_children()
+            else:
+                await self.join()
+        finally:
+            self._clear_owned_hooks()
+            self._closed = True
+        return False
+
+    def __repr__(self):
+        return f"ShredGroup(children={len(self._children)})"
+
+
 class Shred:
     """One shred on a clock. ``index`` is the creation order.
 
@@ -234,6 +396,10 @@ class Clock:
         self._live[shred.index] = shred
         self._schedule_normal(shred, self._now)
         return shred
+
+    def shreds(self):
+        """Return a machine-local :class:`ShredGroup` on this clock."""
+        return ShredGroup(self)
 
     def unspork(self, shred):
         """Cancel a shred: drop it from the wake queue and stop its worker.

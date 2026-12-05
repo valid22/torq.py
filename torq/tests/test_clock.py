@@ -5,7 +5,7 @@ import time
 import unittest
 from pathlib import Path
 
-from torq import Clock, Join, Time, minute, ms, now, samp, second, spork
+from torq import Clock, Join, ShredGroup, Time, minute, ms, now, samp, second, shreds, spork
 from torq.examples import run_metronome, run_two_shreds
 
 
@@ -448,6 +448,110 @@ class ClockTest(unittest.TestCase):
         self.assertIsNone(clock.next_wake)
         clock.advance(2 * second)
         self.assertEqual(log, [_zero(), _zero() + second])
+
+    def test_shred_group_join_waits_for_children(self):
+        clock = Clock()
+        log = []
+
+        def child(name, steps):
+            for i in range(steps):
+                log.append((name, clock.now))
+                yield second
+
+        def parent():
+            with clock.shreds() as g:
+                self.assertIsInstance(g, ShredGroup)
+                g.spork(child("a", 1))
+                g.spork(child("b", 2))
+                yield from g.join()
+                log.append(("done", clock.now))
+
+        clock.spork(parent())
+        clock.run()
+        # a: one iteration (log@0, yield); b: two (log@0, yield, log@1, yield).
+        self.assertEqual(
+            log,
+            [
+                ("a", _zero()),
+                ("b", _zero()),
+                ("b", _zero() + second),
+                ("done", _zero() + 2 * second),
+            ],
+        )
+
+    def test_shred_group_fail_fast_cancels_siblings(self):
+        clock = Clock()
+        log = []
+
+        def bad():
+            yield second
+            raise ValueError("group boom")
+
+        def long():
+            log.append("long0")
+            yield 10 * second
+            log.append("long1")
+
+        def parent():
+            with clock.shreds() as g:
+                g.spork(bad())
+                slow = g.spork(long())
+                try:
+                    yield from g.join()
+                except ValueError:
+                    log.append(("slow_cancelled", slow.cancelled))
+                    raise
+
+        clock.spork(parent())
+        with self.assertRaisesRegex(ValueError, "group boom"):
+            clock.run()
+        # Fail-fast from bad; joiner woken. Second run finishes join fail-fast.
+        with self.assertRaisesRegex(ValueError, "group boom"):
+            clock.run()
+        self.assertIn(("slow_cancelled", True), log)
+        self.assertNotIn("long1", log)
+
+    def test_async_shred_group_context(self):
+        clock = Clock()
+        log = []
+
+        async def child(name):
+            log.append((name, now()))
+            await (~second)
+            log.append((name, now()))
+
+        async def parent():
+            async with shreds() as g:
+                g.spork(child("junnu"))
+                g.spork(child("laddu"))
+            log.append(("parent", now()))
+
+        with clock:
+            spork(parent)
+        clock.run()
+        self.assertEqual(
+            log,
+            [
+                ("junnu", _zero()),
+                ("laddu", _zero()),
+                ("junnu", _zero() + second),
+                ("laddu", _zero() + second),
+                ("parent", _zero() + second),
+            ],
+        )
+
+    def test_shred_group_sync_with_cancels_on_error(self):
+        clock = Clock()
+
+        def forever():
+            while True:
+                yield second
+
+        with self.assertRaises(RuntimeError):
+            with clock.shreds() as g:
+                child = g.spork(forever())
+                raise RuntimeError("leave")
+        self.assertTrue(child.cancelled)
 
     def test_two_runs_match(self):
         self.assertEqual(run_two_shreds(Clock()), run_two_shreds(Clock()))

@@ -451,6 +451,26 @@ class SimClockTest(unittest.TestCase):
         sim.step(2)
         self.assertEqual(hits, [1, 2, 3])
 
+    def test_shred_group_owned_hooks_cleared_on_exit(self):
+        sim = SimClock(second)
+        hits = []
+
+        with sim.shreds() as g:
+
+            @g.on_step
+            def laddu_owned():
+                hits.append(sim.tick)
+
+            def one():
+                yield second
+
+            g.spork(one())
+            sim.step(1)
+            self.assertEqual(hits, [1])
+
+        sim.step(2)
+        self.assertEqual(hits, [1])
+
     def test_lerp_uses_alpha_when_t_omitted(self):
         sim = SimClock(second)
         seen = []
