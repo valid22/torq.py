@@ -39,7 +39,7 @@ from torq.audio import AudioEngine, write_wav, has_output_device
 - Never use `time.sleep` / `asyncio.sleep` for timed waits inside shreds.
 - **Audio:** graph with `>>`, drive params from shreds, `render_while(clock, until=...)` offline or `play_while` if a device exists. STK instruments/effects (Clarinet…Saxofony, Rhodey/BeeThree FM with `controlChange`/`control_change` values in `[0, 128]`, NRev, JCRev, PRCRev, Chorus) are torq.py UGens on the sample clock.
 - **Cues:** `CueSchedule` stamps MIDI/DMX at logical `now` (note/cc/program_change/pitch_bend/aftertouch/poly_aftertouch/dmx; `channel_pressure` aliases aftertouch; `polyphonic_aftertouch` aliases poly_aftertouch); `events()` is deterministic offline; `to_midi`/`save_midi` export SMF when optional `mido` is installed (DMX skipped; default 480 TPB / 500000 µs/beat); live sinks: `StubBackend` (DMX frames + note/program/bend/aftertouch/poly_aftertouch tracking), `MidoBackend`, `CompositeBackend`.
-- **Sim:** `SimClock(dt)` fixed `step(n)` / `on_step`|`on_update`; `frame(elapsed)` banks `elapsed * timescale`, drains updates then `on_render` with `alpha`; `set_dt(dur)` / writable `.dt` retunes the fixed quantum (keeps accumulator residual; reject non-positive; same shred/re-entry guards as `reset`); `pause`/`resume`/`paused` freeze `step`/`frame`/`run_ticks`; `timescale` (`>= 0`, default `1.0`) scales `frame` only (`0` freezes `frame`; `paused` wins); `reset()` for replay (hooks stay, shreds clear; pause/timescale/`dt` unchanged); `clear_hooks` / `off_step`|`off_update` / `off_render` drop registrations (silent no-op if missing); `lerp(a, b)` uses `alpha` when `t` omitted; see `docs/torq-sim.md`.
+- **Sim:** `SimClock(dt)` fixed `step(n)` / `on_step`|`on_update`; `frame(elapsed)` banks `elapsed * timescale`, drains updates then `on_render` with `alpha`; optional `priority` on `on_step`/`on_update`/`on_render` (default `0`; ascending, then registration order); `set_dt(dur)` / writable `.dt` retunes the fixed quantum (keeps accumulator residual; reject non-positive; same shred/re-entry guards as `reset`); `pause`/`resume`/`paused` freeze `step`/`frame`/`run_ticks`; `timescale` (`>= 0`, default `1.0`) scales `frame` only (`0` freezes `frame`; `paused` wins); `reset()` for replay (hooks stay, shreds clear; pause/timescale/`dt` unchanged); `clear_hooks` / `off_step`|`off_update` / `off_render` drop registrations (silent no-op if missing); `lerp(a, b)` uses `alpha` when `t` omitted; see `docs/torq-sim.md`.
 - **Lab:** `Protocol.plan()` → deterministic offline `Timeline` (stimuli, windows, marks, `inject`); `.run(clock)` fires `StimulusDriver` / `DAQDevice` (stubs or hardware) on the same clock, applying planned `Protocol.inject` via `daq.inject`. `Session` runs N sequential trials with optional ISI, deterministic `shuffle` / `isi_jitter` (`seed` defaults to `0` when RNG needed); arm once; stub `reset` between trials. JSON-safe export: `Timeline.as_dict` / `dumps_timeline` / `loads_timeline`; `Session.to_jsonable()` / `.to_json()` includes `order` / `planned_index` / effective `isi` (rational `Time`/`Dur` strings; non-JSON payloads raise `TypeError`).
 
 
@@ -142,6 +142,10 @@ sim = SimClock(second / 60)
 @sim.on_update
 def junnu_physics():
     pass
+
+@sim.on_update(priority=10)
+def laddu_hud_prep():
+    pass  # ascending priority within the update phase
 
 @sim.on_render
 def laddu_draw():

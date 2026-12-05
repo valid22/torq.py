@@ -926,3 +926,129 @@ class SimClockTest(unittest.TestCase):
 
         with self.assertRaisesRegex(RuntimeError, "set dt"):
             sim4.frame(0 * second)
+
+    def test_default_priority_preserves_registration_order(self):
+        sim = SimClock(second)
+        log = []
+
+        sim.on_step(lambda: log.append("a"))
+        sim.on_update(lambda: log.append("b"))
+
+        @sim.on_step
+        def c():
+            log.append("c")
+
+        sim.step(1)
+        self.assertEqual(log, ["a", "b", "c"])
+
+    def test_update_hooks_ascending_priority_then_registration(self):
+        # junnu physics at default 0; Laddu prep at higher priority.
+        sim = SimClock(second)
+        log = []
+
+        @sim.on_update(priority=10)
+        def laddu_prep():
+            log.append("laddu")
+
+        @sim.on_update
+        def junnu_physics():
+            log.append("junnu")
+
+        sim.on_step(lambda: log.append("mid"), priority=5)
+        sim.on_update(lambda: log.append("early"), priority=-1)
+        # Same priority: registration order (tie after junnu's default 0).
+        sim.on_step(lambda: log.append("junnu2"))
+
+        sim.step(1)
+        self.assertEqual(log, ["early", "junnu", "junnu2", "mid", "laddu"])
+
+    def test_render_hooks_ascending_priority_then_registration(self):
+        sim = SimClock(second)
+        log = []
+
+        @sim.on_render(priority=2)
+        def hud():
+            log.append("hud")
+
+        sim.on_render(lambda: log.append("world"))
+        sim.on_render(lambda: log.append("fx"), priority=1)
+        sim.on_render(lambda: log.append("world2"))
+
+        sim.frame(0 * second)
+        self.assertEqual(log, ["world", "world2", "fx", "hud"])
+
+    def test_hook_priority_replay_stable_across_reset(self):
+        sim = SimClock(second)
+        log = []
+
+        @sim.on_update(priority=1)
+        def laddu():
+            log.append(("u", "laddu", sim.tick))
+
+        @sim.on_update(priority=0)
+        def junnu():
+            log.append(("u", "junnu", sim.tick))
+
+        @sim.on_render(priority=5)
+        def hud():
+            log.append(("r", "hud", sim.alpha))
+
+        @sim.on_render
+        def scene():
+            log.append(("r", "scene", sim.alpha))
+
+        sim.frame(sim.dt / 2)
+        first = list(log)
+        sim.reset()
+        log.clear()
+        sim.frame(sim.dt / 2)
+        self.assertEqual(log, first)
+        self.assertEqual(
+            first,
+            [
+                ("r", "scene", Fraction(1, 2)),
+                ("r", "hud", Fraction(1, 2)),
+            ],
+        )
+
+        sim.reset()
+        log.clear()
+        sim.frame(sim.dt)
+        self.assertEqual(
+            log,
+            [
+                ("u", "junnu", 1),
+                ("u", "laddu", 1),
+                ("r", "scene", Fraction(0)),
+                ("r", "hud", Fraction(0)),
+            ],
+        )
+
+    def test_off_step_matches_identity_with_priority(self):
+        sim = SimClock(second)
+        log = []
+
+        def keep():
+            log.append("keep")
+
+        def drop():
+            log.append("drop")
+
+        sim.on_step(keep, priority=2)
+        sim.on_step(drop, priority=0)
+        self.assertIs(sim.off_step(drop), drop)
+        sim.step(1)
+        self.assertEqual(log, ["keep"])
+
+        sim.off_render(lambda: None)  # silent no-op path still ok
+        missing = lambda: None
+        self.assertIs(sim.off_step(missing), missing)
+
+    def test_illegal_hook_priority_type(self):
+        sim = SimClock(second)
+        with self.assertRaisesRegex(TypeError, "priority"):
+            sim.on_step(lambda: None, priority=1.5)
+        with self.assertRaisesRegex(TypeError, "priority"):
+            sim.on_render(lambda: None, priority=True)
+        with self.assertRaisesRegex(TypeError, "priority"):
+            sim.on_update(priority="high")(lambda: None)
