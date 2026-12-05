@@ -1,0 +1,52 @@
+---
+title: "API overview"
+description: "Public surface of torq.py — imports, modules, and where each idea lives."
+---
+
+Import once for timing and most domains:
+
+```python
+from torq import (
+    Clock, SimClock, Shred, ShredGroup, Join, GroupJoin, lerp,
+    Shared, SharedValue, SharedEvent, SharedWait,
+    Time, Dur, Wait,
+    second, ms, samp, minute,
+    spork, shreds, now, wait, until, every, at,
+    Pat, p, shred, ShredFn, ShredCall,
+    Flow, Node, Bound, TickGrid, Quantized, tick,
+    is_bind_target, as_bind_target, is_tick_grid, as_tick_grid,
+    current_clock,
+    Protocol, Session, TrialResult, Stimulus, Window, Timeline, TimelineEvent,
+    StimulusDriver, DAQDevice, SampleRecord,
+    StubDriver, StubDAQ, dumps_timeline, loads_timeline, dumps_session_csv,
+    Sensor, Metric, LabEngine, sensor, metric,
+)
+```
+
+Domain-specific imports:
+
+```python
+from torq.cues import (
+    CueSchedule, CueEvent, CueBackend,
+    StubBackend, MidoBackend, CompositeBackend, has_mido,
+    midi, dmx, ch, u, note, MidiCue, DmxCue,
+)
+from torq.audio import AudioEngine, write_wav, has_output_device
+```
+
+## Map
+
+| Area | Page |
+| --- | --- |
+| `Time` / `Dur` / units | [Types](/reference/types) |
+| `Clock` scheduler | [Clock](/reference/clock) |
+| `Shred` / `ShredGroup` / join / cancel | [Shreds](/reference/shreds) |
+| `Shared` bus | [Shared](/reference/shared) |
+| `spork` / `~d` / `Pat` / `@shred` | [Ergonomics](/reference/ergonomics) |
+| `>>` / `@` / `%` patching | [Operators](/reference/operators) |
+| `SimClock` | [Sim](/reference/sim) |
+| `torq.audio` | [Audio](/reference/audio) |
+| `torq.cues` | [MIDI / DMX](/reference/cues) |
+| `torq.lab` | [Lab](/reference/lab) |
+
+Built native extensions (optional): `torq._vm` (native clock), `torq._audio` (UGens / STK / PortAudio).

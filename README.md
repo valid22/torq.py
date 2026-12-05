@@ -300,9 +300,18 @@ session.run(
 
 ## Documentation
 
+**API docs (Mintlify):** curated site rooted at [`docs/`](docs/) (`docs.json` + MDX). Preview locally with the Mintlify CLI:
+
+```bash
+npm i -g mint   # or: npx mint@latest …
+cd docs && mint dev
+# open http://localhost:3000
+```
+
 | Doc | Contents |
 | --- | --- |
-| [docs/api.md](docs/api.md) | Public API surface |
+| [docs/](docs/) Mintlify site | Public API reference (types, clock, shreds, Shared, operators, audio/MIDI/sim/lab) |
+| [docs/api.md](docs/api.md) | Compact public API surface (source of truth tables) |
 | [docs/strongly-timed-python.md](docs/strongly-timed-python.md) | Timing model & type rules |
 | [docs/torq-examples.md](docs/torq-examples.md) | Copy-paste timing + shared patching snippets |
 | [docs/torq-sim.md](docs/torq-sim.md) | SimClock step / frame / set_dt / pause / timescale / reset / clear hooks / lerp / `%` grid |
