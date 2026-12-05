@@ -9,11 +9,14 @@ offline ``Timeline`` with no devices — including scheduled ``inject`` edges.
 per-trial stubs without wiping prior DAQ ``records``. Optional ``shuffle`` and
 ``isi_jitter`` make trial order and inter-trial gaps deterministic from a seed.
 Timelines and sessions export through JSON-safe ``as_dict`` / ``to_json``
-helpers (stdlib ``json`` only).
+helpers (stdlib ``json`` only) and a wide trial CSV via ``to_csv`` /
+``dumps_session_csv`` (stdlib ``csv``).
 """
 
 from __future__ import annotations
 
+import csv
+import io
 import json
 import math
 import random
@@ -1085,6 +1088,35 @@ def _sample_isi_jitter(rng, jitter):
     return Dur(lo.seconds + (hi.seconds - lo.seconds) * u)
 
 
+# Wide Session CSV: one row per trial; session fields repeated.
+# ``isi_jitter`` / ``order`` use ``;`` to join multi-value cells.
+_SESSION_CSV_FIELDS = (
+    "name",
+    "session_isi",
+    "shuffle",
+    "seed",
+    "isi_jitter",
+    "order",
+    "index",
+    "planned_index",
+    "origin",
+    "isi",
+)
+
+
+def _encode_csv_isi_jitter(value):
+    encoded = _encode_isi_jitter(value)
+    if encoded is None:
+        return ""
+    if isinstance(encoded, list):
+        return ";".join(encoded)
+    return encoded
+
+
+def _encode_csv_order(order):
+    return ";".join(str(i) for i in order)
+
+
 class TrialResult:
     """One trial from ``Session.run``: timeline, fired edges, and stub slices.
 
@@ -1264,6 +1296,20 @@ class Session:
         """Serialize with stdlib ``json.dumps`` (JSON-safe ``as_dict``)."""
         return json.dumps(self.as_dict(), **kwargs)
 
+    def to_csv(self, path_or_file):
+        """Write a wide trial CSV (same text as ``dumps_session_csv``).
+
+        ``path_or_file`` is a filesystem path or a text file object. One data
+        row per trial; session metadata columns are repeated. Nested timeline
+        / fired / records stay in JSON — this is the tabular snapshot view.
+        """
+        text = dumps_session_csv(self)
+        if hasattr(path_or_file, "write"):
+            path_or_file.write(text)
+            return
+        with open(path_or_file, "w", encoding="utf-8", newline="") as handle:
+            handle.write(text)
+
     def run(
         self,
         clock,
@@ -1286,7 +1332,7 @@ class Session:
         ``(lo, hi)`` pair added to base ``isi`` between trials only.
 
         Returns ``self`` (read ``.trials`` / ``.order`` / ``.as_dict()`` /
-        ``.to_json()``).
+        ``.to_json()`` / ``.to_csv()``).
         """
         if isinstance(trials, bool) or not isinstance(trials, int) or trials < 1:
             raise ValueError("trial count must be a positive integer")
@@ -1383,6 +1429,49 @@ class Session:
         )
 
 
+def dumps_session_csv(session):
+    """Return a deterministic wide CSV string for ``session`` (stdlib ``csv``).
+
+    Header columns: ``name``, ``session_isi``, ``shuffle``, ``seed``,
+    ``isi_jitter``, ``order``, ``index``, ``planned_index``, ``origin``,
+    ``isi``. One row per trial (session fields repeated). Rational times use
+    the same encoding as JSON. ``isi_jitter`` range and ``order`` join with
+    ``;``. Empty / unused optional fields are blank cells. An unrun session
+    yields the header only.
+    """
+    if not isinstance(session, Session):
+        raise TypeError("dumps_session_csv expects a Session")
+    buf = io.StringIO(newline="")
+    writer = csv.DictWriter(
+        buf,
+        fieldnames=_SESSION_CSV_FIELDS,
+        lineterminator="\n",
+    )
+    writer.writeheader()
+    name = session.name
+    session_isi = _encode_time_or_dur(session.isi)
+    shuffle = "true" if session.shuffle else "false"
+    seed = "" if session.seed is None else str(session.seed)
+    isi_jitter = _encode_csv_isi_jitter(session.isi_jitter)
+    order = _encode_csv_order(session.order)
+    for trial in session.trials:
+        writer.writerow(
+            {
+                "name": name,
+                "session_isi": session_isi,
+                "shuffle": shuffle,
+                "seed": seed,
+                "isi_jitter": isi_jitter,
+                "order": order,
+                "index": trial.index,
+                "planned_index": trial.planned_index,
+                "origin": _encode_time_or_dur(trial.origin),
+                "isi": _encode_time_or_dur(trial.isi),
+            }
+        )
+    return buf.getvalue()
+
+
 __all__ = [
     "DAQDevice",
     "Protocol",
@@ -1396,6 +1485,7 @@ __all__ = [
     "TimelineEvent",
     "TrialResult",
     "Window",
+    "dumps_session_csv",
     "dumps_timeline",
     "loads_timeline",
 ]

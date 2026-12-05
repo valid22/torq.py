@@ -24,6 +24,7 @@ from torq.lab import (
     TimelineEvent,
     TrialResult,
     Window,
+    dumps_session_csv,
     dumps_timeline,
     loads_timeline,
 )
@@ -53,6 +54,7 @@ __all__ = [
     "Window",
     "at",
     "current_clock",
+    "dumps_session_csv",
     "dumps_timeline",
     "every",
     "lerp",

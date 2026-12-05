@@ -1,6 +1,10 @@
 """Lab timing: stimuli, DAQ windows, protocols, deterministic timelines."""
 
+import csv
+import io
 import json
+import os
+import tempfile
 import unittest
 
 from torq import Clock, Dur, Time, ms, second
@@ -17,6 +21,7 @@ from torq.lab import (
     TimelineEvent,
     TrialResult,
     Window,
+    dumps_session_csv,
     dumps_timeline,
     loads_timeline,
 )
@@ -724,6 +729,79 @@ class SessionTest(unittest.TestCase):
             session.run(Clock(), trials=2, isi_jitter=(10 * ms, ms))
         with self.assertRaises(TypeError):
             session.run(Clock(), trials=2, isi_jitter=(ms, "nope"))
+
+    def test_session_csv_stable_and_recovers_shuffle(self):
+        def once():
+            session = Session(_meow_trial(), isi=25 * ms, name="junnu-csv")
+            session.run(
+                Clock(),
+                trials=5,
+                driver=StubDriver(lines=("ttl0",)),
+                daq=StubDAQ(),
+                shuffle=True,
+                seed=7,
+                isi_jitter=(5 * ms, 15 * ms),
+            )
+            text = dumps_session_csv(session)
+            buf = io.StringIO()
+            self.assertIsNone(session.to_csv(buf))
+            self.assertEqual(buf.getvalue(), text)
+            return session, text
+
+        session_a, text_a = once()
+        session_b, text_b = once()
+        self.assertEqual(text_a, text_b)
+        self.assertTrue(text_a.startswith(
+            "name,session_isi,shuffle,seed,isi_jitter,order,index,planned_index,origin,isi\n"
+        ))
+        rows = list(csv.DictReader(io.StringIO(text_a)))
+        self.assertEqual(len(rows), 5)
+        order = [int(part) for part in rows[0]["order"].split(";")]
+        planned = [int(row["planned_index"]) for row in rows]
+        indices = [int(row["index"]) for row in rows]
+        self.assertEqual(order, list(session_a.order))
+        self.assertEqual(planned, [t.planned_index for t in session_a.trials])
+        self.assertEqual(planned, order)
+        self.assertEqual(indices, list(range(5)))
+        self.assertEqual(rows[0]["name"], "junnu-csv")
+        self.assertEqual(rows[0]["shuffle"], "true")
+        self.assertEqual(rows[0]["seed"], "7")
+        self.assertEqual(rows[0]["session_isi"], "1/40")  # 25 ms
+        self.assertIn(";", rows[0]["isi_jitter"])
+        self.assertEqual(rows[0]["isi"], "0")
+        for row, trial in zip(rows, session_a.trials):
+            self.assertEqual(row["isi"], trial.as_dict()["isi"])
+            self.assertEqual(row["origin"], trial.as_dict()["origin"])
+        self.assertEqual(session_a.order, session_b.order)
+
+    def test_session_csv_empty_and_path(self):
+        empty = Session(Protocol("x").stimulus("a", duration=ms), name="idle")
+        text = dumps_session_csv(empty)
+        self.assertEqual(
+            text,
+            "name,session_isi,shuffle,seed,isi_jitter,order,index,planned_index,origin,isi\n",
+        )
+        rows = list(csv.DictReader(io.StringIO(text)))
+        self.assertEqual(rows, [])
+
+        session = Session(_meow_trial(), isi=50 * ms, name="junnu-sheet")
+        session.run(
+            Clock(),
+            trials=3,
+            driver=StubDriver(lines=("ttl0",)),
+            daq=StubDAQ(),
+            shuffle=True,
+            seed=3,
+        )
+        expected = dumps_session_csv(session)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "junnu.csv")
+            session.to_csv(path)
+            with open(path, encoding="utf-8", newline="") as handle:
+                self.assertEqual(handle.read(), expected)
+
+        with self.assertRaises(TypeError):
+            dumps_session_csv("not-a-session")
 
 
 if __name__ == "__main__":

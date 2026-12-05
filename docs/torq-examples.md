@@ -316,7 +316,7 @@ junnu repeats the trial with a 50 ms ISI; Laddu’s TTL clears between trials.
 
 ```python
 from torq import Clock, ms
-from torq.lab import Protocol, Session, StubDAQ, StubDriver
+from torq.lab import Protocol, Session, StubDAQ, StubDriver, dumps_session_csv
 
 proto = (
     Protocol("meow-trial")
@@ -341,5 +341,6 @@ session.run(
     seed=7,
     isi_jitter=(5 * ms, 15 * ms),
 )
-# session.order / trial.planned_index / trial.isi — also in session.to_json()
+# session.order / trial.planned_index / trial.isi — also in to_json() / dumps_session_csv()
+csv_text = dumps_session_csv(session)  # Laddu opens the same rows in a spreadsheet
 ```

@@ -20,7 +20,7 @@ from torq import (
     current_clock,
     Protocol, Session, TrialResult, Stimulus, Window, Timeline, TimelineEvent,
     StimulusDriver, DAQDevice, SampleRecord,
-    StubDriver, StubDAQ, dumps_timeline, loads_timeline,
+    StubDriver, StubDAQ, dumps_timeline, loads_timeline, dumps_session_csv,
 )
 ```
 
@@ -106,6 +106,7 @@ Shreds may be generators (`yield dur` or `yield ~dur`) or `async def` driven by 
 | `Protocol.play()` / `.run(clock, arm=True)` | Spork edges on the logical clock; optional arm/disarm; plays injects into `daq` |
 | `Session(protocol, isi=…)` / `.run(clock, trials=N, arm=True, shuffle=False, seed=None, isi_jitter=None)` | N sequential trials; optional deterministic shuffle + ISI jitter; arm once; reset stubs between trials |
 | `TrialResult` / `Session.as_dict()` / `.to_jsonable()` / `.to_json()` | JSON-safe snapshots (`planned_index`, effective `isi`, `order` / `seed`; rational `Time`/`Dur` strings) |
+| `Session.to_csv(path)` / `dumps_session_csv(session)` | Wide trial CSV from snapshot fields (`index` / `planned_index` / effective `isi`; session metadata columns) |
 | `Timeline` / `TimelineEvent` | Sorted edges (`window_open` → `stimulus_on` → `mark` → `inject` → `stimulus_off` → `window_close`); `.as_dict()` / `.to_json()` |
 | `dumps_timeline` / `loads_timeline` | Stdlib JSON round-trip for plan timelines (inject payload included) |
 | `StimulusDriver` / `DAQDevice` | Base hardware interfaces (no-op defaults) |
