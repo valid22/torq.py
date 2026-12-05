@@ -33,7 +33,7 @@
 
 ## Honest limits (torq.py today)
 
-- Research package; PyPI name is **`torqpy`** (not uploaded yet — clone this repo and `pip install -e .`).
+- Research package; PyPI name is **`torqpy`** (`pip install torqpy`).
 - UGen coverage is growing (roadmap: [torq-ugen-roadmap.md](./torq-ugen-roadmap.md)); not peer-ecosystem complete.
 - Live audio needs a host device; many VMs have none — offline stereo still works.
 - Hard real-time (PREEMPT_RT audio thread) is a later profile; the native path already avoids calling Python while filling buffers.
