@@ -97,7 +97,7 @@ write_wav("beep.wav", buf, engine.sample_rate)
 | **Ergonomics** | `with clock:`, `now`, `wait`, `~d`, `t ^ d`, `Pat` / `p["x-x-"]`, `@shred` | Context-local clock; patterns; unary `+` spork |
 | **Shared patching** | `Flow`, `Node`, `Bound`; `>>`, `@` / `.on`, `.to`, `.send` | Clock/engine bind + explicit handoff/fan-out across domains |
 | **Audio / synth** | `torq.audio.AudioEngine` | In-process UGens + embedded STK (Clarinet…Saxofony, Rhodey/BeeThree FM, ModalBar with `controlChange`, NRev, JCRev, PRCRev, Chorus) on torq.py’s sample clock; `*` gain / `<<` sink patch; offline WAV; optional PortAudio |
-| **MIDI / DMX cues** | `torq.cues.CueSchedule` | Note/CC/program/bend/aftertouch/poly aftertouch/sysex/DMX stamps; deterministic `events()`; SMF/`MidiFile` export via `to_midi`/`save_midi` (optional `mido`; DMX skipped); stub frames / `mido` / composite live sinks |
+| **MIDI / DMX cues** | `torq.cues.CueSchedule`; `\|` lane tags | Note/CC/program/bend/aftertouch/poly aftertouch/sysex/DMX stamps; `(midi.note(…) \| ch(n)) >> cues` / `(dmx.cue(…) \| u(n)) >> cues`; deterministic `events()`; SMF export (optional `mido`); stub / `mido` / composite sinks |
 | **Sim ticks** | `SimClock(dt)` | Fixed-timestep `step` / accumulator `frame` + `set_dt` / hook `priority` / `pause` / `timescale` / `reset` / `clear_hooks` / `lerp`; replay-stable |
 | **Lab protocols** | `torq.lab.Protocol` / `Session` | Stimuli, DAQ windows, planned `inject` steps, multi-trial sessions with shuffle / ISI jitter; JSON-safe Timeline/session export + Session CSV; stubs |
 
@@ -149,7 +149,7 @@ engine.dac << (engine.Noise() * 0.05)      # AudioSink << (AudioNode * gain)
 
 ```python
 from torq import Clock, ms, second
-from torq.cues import CueSchedule
+from torq.cues import CueSchedule, midi, dmx
 
 clock = Clock()
 cues = CueSchedule(clock)
@@ -157,17 +157,18 @@ cues = CueSchedule(clock)
 def junnu_phrase():
     cues.program_change(0, 12)
     cues.pitch_bend(0, 8192)  # center (0–16383)
-    cues.note_on(0, 60, 100)
+    # Lane sugar: tag channel / universe, then >> the schedule
+    (midi.note(60, velocity=100) | midi.ch(0)) >> cues
     yield 250 * ms
     cues.pitch_bend(0, 9000)
     cues.aftertouch(0, 72)  # channel pressure (alias: channel_pressure)
     cues.poly_aftertouch(0, 60, 88)  # per-note pressure (alias: polyphonic_aftertouch)
     cues.sysex(bytes([0x43, 0x12, 0x00]))  # payload without F0/F7
     yield 250 * ms
-    cues.note_off(0, 60)
+    (midi.note_off(60) | midi.ch(0)) >> cues
     cues.cc(0, 1, 64)
     yield 250 * ms
-    cues.dmx(1, {1: 255, 2: 128})
+    (dmx.cue({1: 255, 2: 128}) | dmx.u(1)) >> cues
     yield second
 
 clock.spork(junnu_phrase())
