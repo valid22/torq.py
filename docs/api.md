@@ -12,7 +12,7 @@
 
 ```python
 from torq import (
-    Clock, SimClock, Shred, lerp,
+    Clock, SimClock, Shred, Join, lerp,
     Time, Dur, Wait,
     second, ms, samp, minute,
     spork, now, wait, until, every, at,
@@ -64,8 +64,9 @@ Returned by `Clock.spork` / module `spork`. Body exceptions **fail-fast**: the c
 | `.exception` | Body exception if the shred failed; else `None` |
 | `.done` | True after normal finish or recorded body failure |
 | `.failed` | True when `.exception` is set |
+| `.join()` | Returns a `Join` token — generators: `yield from s.join()`; async: `await s.join()` |
 
-Illegal yield / non-`Dur` await raise `TypeError` from the scheduler without setting `.failed`. Join / cancel / structured scopes are later ergonomics — not on this surface yet.
+Illegal yield / non-`Dur` await raise `TypeError` from the scheduler without setting `.failed`. **`Join`**: parks the caller on the logical clock until the target shred finishes; re-raises `target.exception` if it failed. Same-clock only; cannot join self. No wall-clock wait from outside a shred. Cancel / unspork / structured scopes are later ergonomics.
 
 ### `SimClock` (fixed-timestep)
 

@@ -4,7 +4,7 @@ import asyncio
 import time
 import unittest
 
-from torq import Clock, ShredCall, Time, now, second, shred, spork
+from torq import Clock, Join, ShredCall, Time, now, second, shred, spork
 from torq.native_clock import NativeClock
 
 
@@ -198,6 +198,88 @@ class AsyncShredTest(unittest.TestCase):
         self.assertFalse(good_shred.done)
         self.assertFalse(good_shred.failed)
         self.assertEqual([(s.index, s.mode) for s in clock._queue], [(0, "async")])
+
+    def test_async_join_waits_for_peer(self):
+        clock = Clock()
+        log = []
+
+        async def worker():
+            log.append(("w", now()))
+            await (~second)
+            log.append(("w", now()))
+
+        async def boss(peer):
+            log.append(("b", now()))
+            self.assertIsInstance(peer.join(), Join)
+            await peer.join()
+            log.append(("b", now()))
+
+        with clock:
+            peer = spork(worker)
+            spork(boss(peer))
+        clock.run()
+        self.assertEqual(
+            log,
+            [
+                ("w", _zero()),
+                ("b", _zero()),
+                ("w", _zero() + second),
+                ("b", _zero() + second),
+            ],
+        )
+
+    def test_async_join_failed_peer_reraises(self):
+        clock = Clock()
+        log = []
+
+        async def bad():
+            await (~second)
+            raise RuntimeError("junnu fell")
+
+        async def boss(peer):
+            log.append("wait")
+            await peer.join()
+            log.append("never")
+
+        with clock:
+            peer = spork(bad)
+            spork(boss(peer))
+        with self.assertRaisesRegex(RuntimeError, "junnu fell"):
+            clock.run()
+        self.assertEqual(log, ["wait"])
+        self.assertTrue(peer.failed)
+        self.assertEqual(len(clock._queue), 1)
+        with self.assertRaisesRegex(RuntimeError, "junnu fell"):
+            clock.run()
+        self.assertEqual(log, ["wait"])
+
+    def test_async_join_gen_peer(self):
+        clock = Clock()
+        log = []
+
+        def worker():
+            log.append(("w", clock.now))
+            yield second
+            log.append(("w", clock.now))
+
+        async def boss(peer):
+            log.append(("b", now()))
+            await peer.join()
+            log.append(("b", now()))
+
+        with clock:
+            peer = clock.spork(worker())
+            spork(boss(peer))
+        clock.run()
+        self.assertEqual(
+            log,
+            [
+                ("w", _zero()),
+                ("b", _zero()),
+                ("w", _zero() + second),
+                ("b", _zero() + second),
+            ],
+        )
 
     def test_native_async_await_tilde(self):
         clock = NativeClock()
