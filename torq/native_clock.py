@@ -39,6 +39,9 @@ def _as_generator(obj):
 class NativeClock:
     """Same shred API as ``Clock``, with a sample counter owned by ``_vm``."""
 
+    # Valid right-hand side for shared ``@`` / ``.on(...)`` binding.
+    __torq_bind_target__ = True
+
     def __init__(self, sample_rate=48000):
         if isinstance(sample_rate, bool) or not isinstance(sample_rate, int) or sample_rate <= 0:
             raise ValueError("sample rate must be a positive integer")
