@@ -1,0 +1,78 @@
+---
+title: "Quickstart"
+description: "A metronome and a meow on the same logical clock."
+---
+
+## Metronome
+
+junnu’s four-hit metronome — deterministic, no wall sleep:
+
+```python
+from torq import Clock, ms, spork
+
+clock = Clock()
+hits = []
+
+def junnu_metro():
+    for _ in range(4):
+        hits.append(clock.now)
+        yield 500 * ms
+
+clock.spork(junnu_metro())
+clock.run()
+# hits at 0, 0.5s, 1s, 1.5s
+```
+
+## Same idea, async spelling
+
+`await (~d)` is the async form of `yield ~d`. Parentheses are required by Python’s `await` grammar. torq.py drives the coroutine; this is not `asyncio.run`.
+
+```python
+from torq import Clock, ms, now, spork
+
+clock = Clock()
+hits = []
+
+async def junnu_metro():
+    for _ in range(4):
+        hits.append(now())
+        await (~(500 * ms))
+
+with clock:
+    spork(junnu_metro)
+clock.run()
+```
+
+## Audio on the same clock
+
+Laddu’s polite meow (needs `_audio` from a wheel or `torqpy[native]`):
+
+```python
+from torq import Clock, Time, ms, spork
+from torq.audio import AudioEngine, write_wav
+
+engine = AudioEngine(48_000)
+osc = engine.SinOsc(440)
+env = engine.ADSR(0.01, 0.1, 0.3, 0.2)
+osc >> env >> engine.Gain(0.35) >> engine.dac
+
+clock = Clock(sample_rate=48_000)
+
+def laddu_meow():
+    env.keyOn()
+    yield 300 * ms
+    env.keyOff()
+    yield 300 * ms
+
+with clock:
+    spork(laddu_meow)
+buf = engine.render_while(clock, until=Time(0) + 600 * ms)
+write_wav("beep.wav", buf, engine.sample_rate)
+```
+
+## Next
+
+- [Types \& clock](/reference/types) — `Time`, `Dur`, arithmetic
+- [Shreds](/reference/shreds) — join, cancel, groups
+- [Shared](/reference/shared) — cross-domain values and events
+- [Domains](/guides/domains) — audio / MIDI / sim / lab

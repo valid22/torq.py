@@ -1,0 +1,56 @@
+---
+title: "torq.py"
+description: "Strongly timed concurrent Python on one logical clock — audio, MIDI/DMX, sim, and lab."
+---
+
+**torq.py** is a multi-domain strongly timed library. Audio/synth, MIDI/DMX cues, deterministic sim ticks, and lab protocols share the same rational `Time` / `Dur` timeline.
+
+`now` advances only when shreds yield a duration (or you `advance` / `run` / `SimClock.step` / `frame`). Logical waits never call wall-clock sleep.
+
+| | |
+| --- | --- |
+| Brand | **torq.py** |
+| PyPI | `pip install torqpy` |
+| Import | `import torq` |
+
+<Columns cols={2}>
+  <Card title="Install" icon="download" href="/install">
+    Pure-Python timing out of the box; optional native wheels for audio.
+  </Card>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Four-hit metronome and a meow on the same clock.
+  </Card>
+  <Card title="API reference" icon="code" href="/reference/overview">
+    Types, clock, shreds, Shared, operators, and every domain.
+  </Card>
+  <Card title="Domains" icon="layer-group" href="/guides/domains">
+    How audio, MIDI/DMX, sim, and lab share one timeline.
+  </Card>
+</Columns>
+
+## Mental model
+
+- One logical `now` (`Time`) across domains.
+- Concurrent shreds are ordinary Python generators or `async def` driven by torq.py — not `asyncio.run`.
+- Cross-domain coordination uses a thin `Shared` value/event bus and shared patching operators (`>>`, `@`, `.to`, `.send`).
+- Prefer shred ergonomics (`join`, `cancel` / `unspork`, `ShredGroup`) over a second process API.
+
+```python
+from torq import Clock, ms, spork
+
+clock = Clock()
+hits = []
+
+def junnu_metro():
+    for _ in range(4):
+        hits.append(clock.now)
+        yield 500 * ms
+
+clock.spork(junnu_metro())
+clock.run()
+# hits at 0, 0.5s, 1s, 1.5s
+```
+
+<Note>
+  Status: research / alpha. APIs may evolve. The next planned PyPI cut is **0.4.0** — not published from this docs work.
+</Note>

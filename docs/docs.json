@@ -1,0 +1,81 @@
+{
+  "$schema": "https://mintlify.com/docs.json",
+  "theme": "mint",
+  "name": "torq.py",
+  "description": "Strongly timed concurrent Python on one logical clock — audio, MIDI/DMX, sim, and lab.",
+  "colors": {
+    "primary": "#0F766E",
+    "light": "#14B8A6",
+    "dark": "#115E59"
+  },
+  "favicon": "/favicon.svg",
+  "logo": {
+    "light": "/logo/light.svg",
+    "dark": "/logo/dark.svg",
+    "href": "https://github.com/valid22/torq.py"
+  },
+  "navigation": {
+    "groups": [
+      {
+        "group": "Getting started",
+        "pages": [
+          "index",
+          "install",
+          "quickstart"
+        ]
+      },
+      {
+        "group": "API reference",
+        "pages": [
+          "reference/overview",
+          "reference/types",
+          "reference/clock",
+          "reference/shreds",
+          "reference/shared",
+          "reference/ergonomics",
+          "reference/operators",
+          "reference/sim",
+          "reference/audio",
+          "reference/cues",
+          "reference/lab"
+        ]
+      },
+      {
+        "group": "Guides",
+        "pages": [
+          "guides/domains",
+          "guides/anti-patterns"
+        ]
+      }
+    ]
+  },
+  "navbar": {
+    "links": [
+      {
+        "label": "PyPI",
+        "href": "https://pypi.org/project/torqpy/"
+      }
+    ],
+    "primary": {
+      "type": "github",
+      "href": "https://github.com/valid22/torq.py"
+    }
+  },
+  "footer": {
+    "socials": {
+      "github": "https://github.com/valid22/torq.py"
+    }
+  },
+  "contextual": {
+    "options": [
+      "copy",
+      "view",
+      "chatgpt",
+      "claude",
+      "perplexity",
+      "mcp",
+      "cursor",
+      "vscode"
+    ]
+  }
+}

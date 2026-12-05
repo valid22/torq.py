@@ -1,0 +1,58 @@
+---
+title: "Shared bus"
+description: "Thin typed values and events on the logical clock — not a PySim capacity Store."
+---
+
+`Shared` is a thin typed blackboard + signal bus stamped at logical `now`. Use it across audio / MIDI / sim / lab shreds.
+
+<Warning>
+  **Not** a PySim / SimPy capacity `Store` or `Resource`. No slots, no get/put queues, no preemption.
+</Warning>
+
+```python
+from torq import Clock, Shared, ms, spork
+```
+
+## Construction
+
+| Member | Meaning |
+| --- | --- |
+| `Shared(clock)` / `clock.shared()` | Bus bound to one clock |
+| `.declare(key, typ)` | Optional `isinstance` gate for later `.set` |
+| `.set(key, value)` / `.get` / `.has` / `.stamp` / `.entry` | Latest-wins value + `Time` of last write |
+| `.wait(key)` | Park until key exists; if already set, continue now → value |
+| `.changed(key)` | Park until the **next** `.set` on key → value |
+| `.emit(topic, payload=None)` | Stamp a `SharedEvent` at `now`; wake `.once` waiters |
+| `.once(topic)` | Park until next emit → `SharedEvent` |
+| `.values()` / `.history()` / `.clear()` | Snapshot; emit log; drop values+log (live waiters stay) |
+
+`yield from bus.wait(...)` / `await bus.once(...)` (and `.changed`) mirror `Join`: same-clock only; `unspork` unregisters waiters; wake is at the tail of current `now`.
+
+## Example
+
+```python
+clock = Clock()
+bus = clock.shared()  # or Shared(clock)
+
+def junnu():
+    yield 100 * ms
+    bus.set("cue", "go")
+    bus.emit("hit", 60)
+
+def laddu():
+    cue = yield from bus.wait("cue")
+    ev = yield from bus.once("hit")
+    assert cue == "go" and ev.payload == 60
+
+clock.spork(junnu())
+clock.spork(laddu())
+clock.run()
+```
+
+## Types
+
+| Type | Role |
+| --- | --- |
+| `SharedValue` | Latest value + stamp |
+| `SharedEvent` | Emitted topic payload + stamp |
+| `SharedWait` | Park token (like `Join`) |
