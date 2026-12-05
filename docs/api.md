@@ -46,11 +46,26 @@ Legal arithmetic: `time±dur`, `time−time→dur`, `dur±dur`, `dur*number`, `d
 | `Clock(sample_rate=48000)` | Logical scheduler |
 | `.now` | Current `Time` |
 | `.samp` / `.second` / `.ms` / `.minute` | Rate-aware units |
-| `.spork(gen_or_async)` | Start a shred (creation order = tie-break) |
+| `.spork(gen_or_async)` | Start a shred (creation order = tie-break); returns `Shred` |
 | `.run()` / `.run(until=Time)` | Drain shreds |
 | `.advance(dur)` | Move `now` forward, run due shreds |
 | `.next_wake` | Next scheduled wake or `None` |
 | context manager | Binds module `spork` / `now` via contextvars |
+
+### `Shred`
+
+Returned by `Clock.spork` / module `spork`. Body exceptions **fail-fast**: the current `run` / `advance` / sim tick drive aborts after recording the failure.
+
+| Member | Meaning |
+| --- | --- |
+| `.index` | Creation order (same-wake tie-break) |
+| `.kind` | `"gen"` or `"async"` |
+| `.mode` | Live / `"done"` / `"error"` (and internal yield/advance/async states) |
+| `.exception` | Body exception if the shred failed; else `None` |
+| `.done` | True after normal finish or recorded body failure |
+| `.failed` | True when `.exception` is set |
+
+Illegal yield / non-`Dur` await raise `TypeError` from the scheduler without setting `.failed`. Join / cancel / structured scopes are later ergonomics — not on this surface yet.
 
 ### `SimClock` (fixed-timestep)
 

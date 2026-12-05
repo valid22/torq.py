@@ -186,9 +186,12 @@ class ClockTest(unittest.TestCase):
         def bad_yield():
             yield 1
 
-        clock.spork(bad_yield())
+        bad = clock.spork(bad_yield())
         with self.assertRaisesRegex(TypeError, "yield"):
             clock.run()
+        self.assertFalse(bad.failed)
+        self.assertIsNone(bad.exception)
+        self.assertFalse(bad.done)
 
         clock = Clock()
 
@@ -208,6 +211,50 @@ class ClockTest(unittest.TestCase):
             clock.spork(lambda: None)
         with self.assertRaisesRegex(TypeError, "run"):
             clock.run(until=second)
+
+    def test_shred_body_exception_is_recorded_fail_fast(self):
+        clock = Clock()
+        log = []
+
+        def good():
+            log.append("g0")
+            yield second
+            log.append("g1")
+            yield second
+            log.append("g2")
+
+        def bad():
+            log.append("b0")
+            yield second
+            raise ValueError("laddu tripped")
+
+        good_shred = clock.spork(good())
+        bad_shred = clock.spork(bad())
+        with self.assertRaisesRegex(ValueError, "laddu tripped"):
+            clock.run()
+
+        self.assertEqual(log, ["g0", "b0", "g1"])
+        self.assertTrue(bad_shred.failed)
+        self.assertTrue(bad_shred.done)
+        self.assertEqual(bad_shred.mode, "error")
+        self.assertIsInstance(bad_shred.exception, ValueError)
+        self.assertEqual(str(bad_shred.exception), "laddu tripped")
+        self.assertFalse(good_shred.done)
+        self.assertFalse(good_shred.failed)
+        self.assertEqual([(s.index, s.mode) for s in clock._queue], [(0, "yield")])
+
+    def test_shred_normal_finish_is_done_not_failed(self):
+        clock = Clock()
+
+        def one():
+            yield second
+
+        shred = clock.spork(one())
+        clock.run()
+        self.assertTrue(shred.done)
+        self.assertFalse(shred.failed)
+        self.assertIsNone(shred.exception)
+        self.assertEqual(shred.mode, "done")
 
     def test_two_runs_match(self):
         self.assertEqual(run_two_shreds(Clock()), run_two_shreds(Clock()))

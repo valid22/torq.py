@@ -138,12 +138,66 @@ class AsyncShredTest(unittest.TestCase):
         clock = Clock()
 
         async def bad():
-            await second  # Dur, not Wait
+            await second  # Dur, not Wait — TypeError inside the body
 
         with clock:
-            spork(bad)
+            shred = spork(bad)
         with self.assertRaises(TypeError):
             clock.run()
+        self.assertTrue(shred.failed)
+        self.assertIsInstance(shred.exception, TypeError)
+        self.assertTrue(shred.done)
+
+    def test_async_scheduler_rejects_non_dur_await_without_body_fail(self):
+        clock = Clock()
+
+        class NotDur:
+            def __await__(self):
+                yield object()
+                return None
+
+        async def bad():
+            await NotDur()
+
+        with clock:
+            shred = spork(bad)
+        with self.assertRaisesRegex(TypeError, "await"):
+            clock.run()
+        # Scheduler reject after send: not recorded as a shred body failure.
+        self.assertFalse(shred.failed)
+        self.assertIsNone(shred.exception)
+        self.assertFalse(shred.done)
+
+    def test_async_body_exception_is_recorded_fail_fast(self):
+        clock = Clock()
+        log = []
+
+        async def good():
+            log.append("g0")
+            await (~second)
+            log.append("g1")
+            await (~second)
+            log.append("g2")
+
+        async def bad():
+            log.append("b0")
+            await (~second)
+            raise RuntimeError("junnu slipped")
+
+        with clock:
+            good_shred = spork(good)
+            bad_shred = spork(bad)
+        with self.assertRaisesRegex(RuntimeError, "junnu slipped"):
+            clock.run()
+
+        self.assertEqual(log, ["g0", "b0", "g1"])
+        self.assertTrue(bad_shred.failed)
+        self.assertTrue(bad_shred.done)
+        self.assertEqual(bad_shred.mode, "error")
+        self.assertIsInstance(bad_shred.exception, RuntimeError)
+        self.assertFalse(good_shred.done)
+        self.assertFalse(good_shred.failed)
+        self.assertEqual([(s.index, s.mode) for s in clock._queue], [(0, "async")])
 
     def test_native_async_await_tilde(self):
         clock = NativeClock()
