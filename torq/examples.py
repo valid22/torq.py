@@ -139,6 +139,7 @@ def run_cue_phrase(clock):
         cues.pitch_bend(0, 9000)
         cues.aftertouch(0, 72)  # channel pressure while held
         cues.poly_aftertouch(0, 60, 88)  # junnu presses that single key
+        cues.sysex(bytes([0x43, 0x12, 0x00]))  # tiny manufacturer dump
         yield 250 * ms
         cues.note_off(0, 60)
         cues.cc(0, 1, 64)
@@ -169,6 +170,7 @@ def run_cue_midi_export(clock):
         cues.pitch_bend(0, 9000)
         cues.aftertouch(0, 72)  # junnu presses; SMF keeps this, skips DMX
         cues.poly_aftertouch(0, 60, 88)  # per-note lean on that key
+        cues.sysex(bytes([0x43, 0x12, 0x00]))  # tiny manufacturer dump
         yield 250 * ms
         cues.note_off(0, 60)
         cues.cc(0, 1, 64)

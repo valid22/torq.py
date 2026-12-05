@@ -44,12 +44,12 @@ class CueScheduleTest(unittest.TestCase):
         self.assertEqual(
             [e.as_tuple() for e in events],
             [
-                (_zero().seconds, "program_change", 0, None, None, None, 12, None, None, 0),
-                (_zero().seconds, "pitch_bend", 0, None, None, None, 8192, None, None, 1),
-                (_zero().seconds, "note_on", 0, 60, 100, None, None, None, None, 2),
-                ((_zero() + 250 * ms).seconds, "pitch_bend", 0, None, None, None, 9000, None, None, 3),
-                ((_zero() + 500 * ms).seconds, "note_off", 0, 60, 0, None, None, None, None, 4),
-                ((_zero() + 500 * ms).seconds, "cc", 0, None, None, 1, 64, None, None, 5),
+                (_zero().seconds, "program_change", 0, None, None, None, 12, None, None, None, 0),
+                (_zero().seconds, "pitch_bend", 0, None, None, None, 8192, None, None, None, 1),
+                (_zero().seconds, "note_on", 0, 60, 100, None, None, None, None, None, 2),
+                ((_zero() + 250 * ms).seconds, "pitch_bend", 0, None, None, None, 9000, None, None, None, 3),
+                ((_zero() + 500 * ms).seconds, "note_off", 0, 60, 0, None, None, None, None, None, 4),
+                ((_zero() + 500 * ms).seconds, "cc", 0, None, None, 1, 64, None, None, None, 5),
                 (
                     (_zero() + 750 * ms).seconds,
                     "dmx",
@@ -60,6 +60,7 @@ class CueScheduleTest(unittest.TestCase):
                     None,
                     1,
                     ((1, 255), (2, 128)),
+                    None,
                     6,
                 ),
             ],
@@ -227,6 +228,64 @@ class CueScheduleTest(unittest.TestCase):
             ],
         )
 
+    def test_sysex_bytes_and_stub(self):
+        clock = Clock()
+        stub = StubBackend()
+        cues = CueSchedule(clock, backend=stub)
+        dump = bytes([0x43, 0x12, 0x00])
+
+        def junnu_dumps_after_note():
+            cues.note_on(0, 60, 100)
+            yield 100 * ms
+            # after a note, junnu dumps a tiny manufacturer block; Laddu’s stub sees it
+            cues.sysex(dump)
+            yield 100 * ms
+            cues.sysex([0x43, 0x12, 0x01])  # sequence-of-ints form
+            yield 100 * ms
+            cues.note_off(0, 60)
+
+        clock.spork(junnu_dumps_after_note())
+        clock.run()
+
+        events = cues.events()
+        self.assertEqual(
+            [(e.kind, e.data, e.time) for e in events],
+            [
+                ("note_on", None, _zero()),
+                ("sysex", dump, _zero() + 100 * ms),
+                ("sysex", bytes([0x43, 0x12, 0x01]), _zero() + 200 * ms),
+                ("note_off", None, _zero() + 300 * ms),
+            ],
+        )
+        self.assertEqual(stub.last_sysex(), bytes([0x43, 0x12, 0x01]))
+        self.assertEqual(
+            stub.sent,
+            [
+                ("note_on", 0, 60, 100),
+                ("sysex", dump),
+                ("sysex", bytes([0x43, 0x12, 0x01])),
+                ("note_off", 0, 60, 0),
+            ],
+        )
+        stub.clear()
+        self.assertIsNone(stub.last_sysex())
+
+    def test_sysex_rejects_empty_and_bad_bytes(self):
+        clock = Clock()
+        cues = CueSchedule(clock)
+        with self.assertRaises(ValueError):
+            cues.sysex(b"")
+        with self.assertRaises(ValueError):
+            cues.sysex([])
+        with self.assertRaises(ValueError):
+            cues.sysex([0x43, 256])
+        with self.assertRaises(ValueError):
+            cues.sysex([-1])
+        with self.assertRaises(TypeError):
+            cues.sysex("not-bytes")  # type: ignore[arg-type]
+        with self.assertRaises(TypeError):
+            cues.sysex(None)  # type: ignore[arg-type]
+
     def test_uses_current_clock_when_unbound(self):
         clock = Clock()
         cues = CueSchedule()
@@ -348,8 +407,9 @@ class CueScheduleTest(unittest.TestCase):
         backend.pitch_bend(0, 16383)
         backend.aftertouch(0, 77)
         backend.poly_aftertouch(0, 60, 55)
+        backend.sysex(bytes([0x43, 0x12, 0x00]))
         backend.dmx(0, ((1, 10),))
-        self.assertEqual(len(port.send.call_args_list), 9)
+        self.assertEqual(len(port.send.call_args_list), 10)
         msgs = [call.args[0] for call in port.send.call_args_list]
         self.assertEqual(msgs[0].type, "note_on")
         self.assertEqual(msgs[1].type, "note_off")
@@ -365,8 +425,10 @@ class CueScheduleTest(unittest.TestCase):
         self.assertEqual(msgs[8].type, "polytouch")
         self.assertEqual(msgs[8].note, 60)
         self.assertEqual(msgs[8].value, 55)
+        self.assertEqual(msgs[9].type, "sysex")
+        self.assertEqual(list(msgs[9].data), [0x43, 0x12, 0x00])
         self.assertIsInstance(msgs[0], mido.Message)
-        self.assertEqual(len(backend.sent), 9)
+        self.assertEqual(len(backend.sent), 10)
 
     def test_stub_dmx_frame_merges_partial_updates(self):
         stub = StubBackend()
@@ -407,6 +469,7 @@ class CueScheduleTest(unittest.TestCase):
         cues.pitch_bend(0, 7000)
         cues.aftertouch(0, 55)
         cues.poly_aftertouch(0, 60, 44)
+        cues.sysex(bytes([0x43, 0x12, 0x00]))
         cues.dmx(0, {1: 128})
         self.assertEqual(a.sent, b.sent)
         self.assertEqual(a.sent[0], ("note_on", 0, 60, 100))
@@ -416,6 +479,8 @@ class CueScheduleTest(unittest.TestCase):
         self.assertEqual(b.last_aftertouch(0), 55)
         self.assertEqual(a.last_poly_aftertouch(0, 60), 44)
         self.assertEqual(b.last_poly_aftertouch(0, 60), 44)
+        self.assertEqual(a.last_sysex(), bytes([0x43, 0x12, 0x00]))
+        self.assertEqual(b.last_sysex(), bytes([0x43, 0x12, 0x00]))
         self.assertEqual(a.level(0, 1), 128)
         self.assertEqual(b.level(0, 1), 128)
         with self.assertRaises(ValueError):
@@ -493,6 +558,7 @@ class CueScheduleTest(unittest.TestCase):
             cues.pitch_bend(0, 9000)
             cues.aftertouch(0, 72)  # junnu presses while the note holds
             cues.poly_aftertouch(0, 60, 88)  # then leans on that one key
+            cues.sysex(bytes([0x43, 0x12, 0x00]))  # tiny manufacturer dump
             yield 250 * ms
             cues.note_off(0, 60)
             cues.cc(0, 1, 64)
@@ -550,6 +616,11 @@ class CueScheduleTest(unittest.TestCase):
                 {"note": 60, "value": 88},
             ),
             (
+                sec_to_ticks((_zero() + 250 * ms).seconds),
+                "sysex",
+                {"data": (0x43, 0x12, 0x00)},
+            ),
+            (
                 sec_to_ticks((_zero() + 500 * ms).seconds),
                 "note_off",
                 {"note": 60, "velocity": 0},
@@ -589,6 +660,11 @@ class CueScheduleTest(unittest.TestCase):
             reloaded_msgs,
             [(t, typ) for t, typ, _ in expected],
         )
+        # Sysex payload round-trips without F0/F7 framing in mido.data.
+        sysex_msg = next(m for _, m in got if m.type == "sysex")
+        self.assertEqual(tuple(sysex_msg.data), (0x43, 0x12, 0x00))
+        self.assertEqual(sysex_msg.bytes()[0], 0xF0)
+        self.assertEqual(sysex_msg.bytes()[-1], 0xF7)
 
     def test_save_midi_skips_dmx_only_and_type1(self):
         if not has_mido():
