@@ -98,15 +98,17 @@ write_wav("beep.wav", buf, engine.sample_rate)
 | **Shared patching** | `Flow`, `Node`, `Bound`; `>>`, `@` / `.on`, `.to`, `.send` | Clock/engine bind + explicit handoff/fan-out across domains |
 | **Audio / synth** | `torq.audio.AudioEngine` | In-process UGens + embedded STK (Clarinet…Saxofony, Rhodey/BeeThree FM, ModalBar with `controlChange`, NRev, JCRev, PRCRev, Chorus) on torq.py’s sample clock; `*` gain / `<<` sink patch; offline WAV; optional PortAudio |
 | **MIDI / DMX cues** | `torq.cues.CueSchedule`; `\|` lane tags | Note/CC/program/bend/aftertouch/poly aftertouch/sysex/DMX stamps; `(midi.note(…) \| ch(n)) >> cues` / `(dmx.cue(…) \| u(n)) >> cues`; deterministic `events()`; SMF export (optional `mido`); stub / `mido` / composite sinks |
-| **Sim ticks** | `SimClock(dt)` | Fixed-timestep `step` / accumulator `frame` + `set_dt` / hook `priority` / `pause` / `timescale` / `reset` / `clear_hooks` / `lerp`; replay-stable |
+| **Sim ticks** | `SimClock(dt)` | Fixed-timestep `step` / accumulator `frame` + `set_dt` / hook `priority` / `pause` / `timescale` / `reset` / `clear_hooks` / `lerp`; `%` grid quantize via `tick(n)` / `sim.grid(n)`; replay-stable |
 | **Lab protocols** | `torq.lab.Protocol` / `Session`; `sensor` / `metric` | Stimuli, DAQ windows, planned `inject` steps, multi-trial sessions with shuffle / ISI jitter; JSON-safe Timeline/session export + Session CSV; `.probe()` / `.mark()` handles (no `%`); stubs |
 
 ### Shared patching
 
 Python-valid shortcuts shared across domains. One meaning each: `>>` flow,
 `@` / `.on(...)` clock-or-engine bind, `.to(...)` one-hop handoff,
-`.send(...)` explicit fan-out. Timing idioms stay (`with` / `while` /
-`yield ~d` / `await (~d)` / unary `+`).
+`.send(...)` explicit fan-out. Sim-domain `%` quantizes onto `tick(n)` /
+`sim.grid(n)` (not lab windows; reject plain `int`/`Dur` on the right).
+Timing idioms stay (`with` / `while` / `yield ~d` / `await (~d)` / unary `+`).
+Parenthesize mixes with `@`: `(event @ sim) % tick(4)`.
 
 junnu’s kick onset fans out to Laddu’s MIDI note and a lab marker sketch:
 
@@ -131,8 +133,8 @@ with clock:
 
 Audio UGens share the same vocabulary — bind then route, or chain with `>>` —
 plus audio sugar (`*` gain, `<<` into sinks). Prefer one patch direction per
-line; parenthesize mixes with `@`. MIDI/DMX `|` lanes and lab `.probe`/`.mark`
-are shipped; sim `%` grids come later:
+line; parenthesize mixes with `@`. MIDI/DMX `|` lanes, lab `.probe`/`.mark`,
+and sim `%` grids are shipped:
 
 ```python
 from torq.audio import AudioEngine
@@ -180,10 +182,12 @@ events = cues.events()  # deterministic offline list
 ### Sim ticks
 
 ```python
-from torq import SimClock, second, spork, now
+from torq import Node, SimClock, second, spork, now, tick
 
 sim = SimClock(second / 60)
 log = []
+impulse = Node("bot.impulse")
+throttled = impulse % tick(4)   # or impulse % sim.grid(4)
 
 def junnu():
     while True:
@@ -193,6 +197,8 @@ def junnu():
 @sim.on_step
 def laddu_hook():
     log.append(("Laddu", now(), sim.tick))
+    if throttled.due(sim):          # every 4th completed tick
+        log.append(("grid", sim.tick))
 
 with sim:
     spork(junnu)
@@ -271,7 +277,7 @@ session.run(
 | [docs/api.md](docs/api.md) | Public API surface |
 | [docs/strongly-timed-python.md](docs/strongly-timed-python.md) | Timing model & type rules |
 | [docs/torq-examples.md](docs/torq-examples.md) | Copy-paste timing + shared patching snippets |
-| [docs/torq-sim.md](docs/torq-sim.md) | SimClock step / frame / set_dt / pause / timescale / reset / clear hooks / lerp |
+| [docs/torq-sim.md](docs/torq-sim.md) | SimClock step / frame / set_dt / pause / timescale / reset / clear hooks / lerp / `%` grid |
 | [docs/torq-cues.md](docs/torq-cues.md) | MIDI / DMX cue schedules |
 | [docs/torq-lab.md](docs/torq-lab.md) | Stimuli, DAQ windows, protocols, multi-trial sessions |
 | [docs/torq-audio.md](docs/torq-audio.md) | UGens, stereo, live, STK |

@@ -204,6 +204,7 @@ Runnable helper: `torq.examples.run_shared_patching`.
 | `x.send(y, z, …)` | explicit fan-out (≥1 target) |
 | `(midi.note(…) \| ch(n)) >> cues` | MIDI channel lane tag (cues only) |
 | `(dmx.cue(…) \| u(n)) >> cues` | DMX universe lane tag (cues only) |
+| `x % tick(n)` / `x % sim.grid(n)` | sim tick/step grid quantize → `Quantized` |
 
 ## Run until / advance
 
@@ -281,6 +282,27 @@ with sim:
     spork(junnu)
 sim.step(3)
 # junnu @ 0, then junnu @ dt + Laddu hook tick=1, … through tick=3
+```
+
+### Sim `%` grid quantize
+
+Throttle a collision/impulse stream onto every 4th tick. RHS is `tick(n)` or
+`sim.grid(n)` — not a bare int. Runnable helper: `torq.examples.run_sim_grid`.
+
+```python
+from torq import Node, SimClock, second, tick
+
+sim = SimClock(second / 60)
+throttled = Node("bot.impulse") % tick(4)
+hits = []
+
+@sim.on_step
+def laddu():
+    if throttled.due(sim):
+        hits.append(sim.tick)
+
+sim.step(12)
+# hits == [4, 8, 12]
 ```
 
 ## Accumulator frames (update + render)

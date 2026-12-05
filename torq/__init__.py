@@ -5,6 +5,7 @@ Async: ``async def`` + ``await (~d)`` on the same logical clock (not asyncio).
 Ergonomics: ``with clock:``, ``spork`` / ``now``, ``~d``, ``t ^ d``, ``@every``,
 ``Pat`` / ``p["x-x-"]``, optional ``@shred`` for unary ``+``.
 Shared patching: ``>>``, ``@`` / ``.on``, ``.to``, ``.send`` (see ``torq.ops``).
+Sim sugar: ``event % tick(n)`` / ``event % sim.grid(n)`` grid quantize.
 Lab: ``Protocol``, ``Session``, ``Stimulus``, ``Window`` for timed stimuli and
 DAQ windows (see ``torq.lab``).
 """
@@ -34,7 +35,18 @@ from torq.lab import (
     metric,
     sensor,
 )
-from torq.ops import Bound, Flow, Node, as_bind_target, is_bind_target
+from torq.ops import (
+    Bound,
+    Flow,
+    Node,
+    Quantized,
+    TickGrid,
+    as_bind_target,
+    as_tick_grid,
+    is_bind_target,
+    is_tick_grid,
+    tick,
+)
 from torq.types import Dur, Time, Wait, minute, ms, samp, second
 
 __all__ = [
@@ -48,6 +60,7 @@ __all__ = [
     "Node",
     "Pat",
     "Protocol",
+    "Quantized",
     "SampleRecord",
     "Sensor",
     "Session",
@@ -59,6 +72,7 @@ __all__ = [
     "StimulusDriver",
     "StubDAQ",
     "StubDriver",
+    "TickGrid",
     "Time",
     "Timeline",
     "TimelineEvent",
@@ -66,12 +80,14 @@ __all__ = [
     "Wait",
     "Window",
     "as_bind_target",
+    "as_tick_grid",
     "at",
     "current_clock",
     "dumps_session_csv",
     "dumps_timeline",
     "every",
     "is_bind_target",
+    "is_tick_grid",
     "lerp",
     "loads_timeline",
     "metric",
@@ -84,6 +100,7 @@ __all__ = [
     "sensor",
     "shred",
     "spork",
+    "tick",
     "until",
     "wait",
 ]

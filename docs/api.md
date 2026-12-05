@@ -17,7 +17,8 @@ from torq import (
     second, ms, samp, minute,
     spork, now, wait, until, every, at,
     Pat, p, shred, ShredFn, ShredCall,
-    Flow, Node, Bound, is_bind_target, as_bind_target,
+    Flow, Node, Bound, TickGrid, Quantized, tick,
+    is_bind_target, as_bind_target, is_tick_grid, as_tick_grid,
     current_clock,
     Protocol, Session, TrialResult, Stimulus, Window, Timeline, TimelineEvent,
     StimulusDriver, DAQDevice, SampleRecord,
@@ -60,6 +61,7 @@ Subclass of `Clock` for games / animation-style ticks. Same shred wake order; ad
 | `SimClock(dt, sample_rate=48000)` | `dt` must be a positive `Dur` |
 | `.dt` / `.set_dt(dur)` | Fixed timestep; writable — retunes later `step` / `frame` ticks (keeps accumulator residual) |
 | `.tick` | Completed steps (with constant `dt`, `now == tick * dt` under `step`) |
+| `.grid(n)` | `TickGrid` for `%` quantize (same as `tick(n)`; does not collide with `.tick`) |
 | `.accumulator` | Leftover `Dur` toward the next fixed step (`frame` only) |
 | `.alpha` | `accumulator / dt` (usually `[0, 1)`; may be `>= 1` after `set_dt`) |
 | `.on_step(fn, *, priority=0)` / `@sim.on_step` / `@sim.on_step(priority=…)` | Fixed-update hook; after shreds; ascending `priority`, then registration order |
@@ -98,7 +100,7 @@ Cross-domain Python-valid shortcuts. One global meaning each. Existing
 `with` / `while` / `yield ~d` / `await (~d)` / unary `+` stay unchanged.
 Audio extras (`*` gain / `<<` sinks) are on UGens below; MIDI/DMX ships `|`
 lane tags (`ch` / `u`) — see the cues section; lab ships `.probe` / `.mark` on
-`Sensor` / `Metric`. Remaining domain extra: sim `%` grids (later PR).
+`Sensor` / `Metric`. Sim `%` is the tick/step grid extra (not lab sample windows).
 
 | Form | Meaning |
 | --- | --- |
@@ -106,16 +108,22 @@ lane tags (`ch` / `u`) — see the cues section; lab ships `.probe` / `.mark` on
 | `x @ c` / `x.on(c)` | Bind `x` to clock or engine `c` → `Bound` |
 | `x.to(y)` | Explicit one-hop handoff |
 | `x.send(y, z, …)` | Explicit fan-out (requires ≥1 target; returns source) |
+| `x % tick(n)` / `x % sim.grid(n)` | Sim grid quantize → `Quantized` (RHS must be `TickGrid`) |
 | `Flow` | Base class; subclasses implement `.to` |
 | `Node(name="")` | Lightweight patch node that records `.outs` |
-| `Bound` | Result of `@` / `.on`; delegates handoff / `*` gain; proxies attrs |
+| `Bound` | Result of `@` / `.on`; delegates handoff / `*` gain / `%`; proxies attrs |
+| `TickGrid` / `tick(n)` / `SimClock.grid(n)` | Every-`n`-tick grid (positive int; `bool` rejected) |
+| `Quantized` | Result of `%`; `.due(sim)` / `.snap_tick` / `.snap_time` / `.fire` |
 | `is_bind_target` / `as_bind_target` | Clock/engine checks (`__torq_bind_target__` / `__torq_engine__`) |
+| `is_tick_grid` / `as_tick_grid` | Grid checks (`__torq_tick_grid__`) |
 
 `Clock` / `SimClock` / `NativeClock`, `AudioEngine`, and `LabEngine` are bind
-targets. Parenthesize mixes (`(x @ c) >> y`). Style: bind first, then route.
+targets. Parenthesize mixes (`(x @ c) >> y`, `(x @ sim) % tick(4)`). Style:
+bind first, then route / quantize. Plain `int` / `Dur` on the right of `%`
+raises `TypeError` (lab uses `.window` / `.on(clock.hz(...))`, not `%`).
 
 ```python
-from torq import Clock, Node, SimClock, second
+from torq import Clock, Node, SimClock, second, tick
 
 clock = Clock()
 kick = Node("kick")
@@ -129,6 +137,8 @@ bound.send(midi, lab)                # fan-out; kick.outs == (midi, lab)
 sim = SimClock(second / 60)
 pose = Node("bot.pose")
 (pose.on(sim) >> Node("synth.cutoff"))  # sim bind + flow
+impulse = Node("collision") % tick(4)   # or % sim.grid(4)
+# impulse.due(sim) after step when tick in {4, 8, 12, …}
 ```
 
 Audio UGens are `Flow` subclasses: `osc >> gain >> dac`, `osc.to(gain)`,
