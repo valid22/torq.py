@@ -1,0 +1,109 @@
+name: Deploy docs to GitHub Pages
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "docs/**"
+      - ".github/workflows/docs-pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: github-pages-docs
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Export Mintlify static site
+        working-directory: docs
+        # mint export rejects --base-path /torq.py (dot in repo name), so we
+        # export at site root and rewrite absolute URLs for project Pages.
+        run: npx -y mint@latest export --output ../export.zip
+
+      - name: Unpack and rewrite for /torq.py project Pages
+        run: |
+          set -euo pipefail
+          rm -rf site
+          mkdir site
+          unzip -q export.zip -d site
+          # Offline launchers are not used on GitHub Pages.
+          rm -f site/serve.js "site/Start Docs.bat" "site/Start Docs.command"
+          touch site/.nojekyll
+          python3 <<'PY'
+          from pathlib import Path
+          import re
+
+          root = Path("site")
+          base = "/torq.py"
+          # Rewrite absolute same-origin refs so assets resolve under project Pages.
+          # Mintlify export uses root-absolute paths (e.g. /_mintlify/...).
+          text_suffixes = {
+              ".html", ".js", ".css", ".json", ".xml", ".txt", ".md",
+              ".webmanifest", ".svg",
+          }
+          # Match quoted absolute paths that should be under the project base.
+          pat = re.compile(
+              r'(?P<q>["\'])(?P<p>/(?:_mintlify|logo|favicon|favicons|guides|'
+              r'install|quickstart|reference|index|sitemap|llms|robots)[^"\']*)(?P=q)'
+          )
+
+          def rewrite(text: str) -> str:
+              def sub(m: re.Match) -> str:
+                  path = m.group("p")
+                  if path.startswith(base + "/") or path == base:
+                      return m.group(0)
+                  return f'{m.group("q")}{base}{path}{m.group("q")}'
+
+              text = pat.sub(sub, text)
+              # Common unquoted CSS url(/...)
+              text = re.sub(
+                  r'url\((/[^\)]+)\)',
+                  lambda m: (
+                      m.group(0)
+                      if m.group(1).startswith(base + "/")
+                      else f"url({base}{m.group(1)})"
+                  ),
+                  text,
+              )
+              return text
+
+          changed = 0
+          for path in root.rglob("*"):
+              if not path.is_file() or path.suffix.lower() not in text_suffixes:
+                  continue
+              raw = path.read_text(encoding="utf-8", errors="ignore")
+              new = rewrite(raw)
+              if new != raw:
+                  path.write_text(new, encoding="utf-8")
+                  changed += 1
+          print(f"rewrote {changed} files for base {base}")
+          PY
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
