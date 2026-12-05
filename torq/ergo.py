@@ -42,6 +42,11 @@ def spork(obj):
     return current_clock().spork(obj)
 
 
+def shreds():
+    """Machine-local :class:`~torq.clock.ShredGroup` on the current clock."""
+    return current_clock().shreds()
+
+
 class ShredCall:
     """Bound ``@shred`` call. ``+call`` or ``spork(call)`` starts it on the current clock.
 

@@ -12,10 +12,10 @@
 
 ```python
 from torq import (
-    Clock, SimClock, Shred, Join, lerp,
+    Clock, SimClock, Shred, ShredGroup, Join, GroupJoin, lerp,
     Time, Dur, Wait,
     second, ms, samp, minute,
-    spork, now, wait, until, every, at,
+    spork, shreds, now, wait, until, every, at,
     Pat, p, shred, ShredFn, ShredCall,
     Flow, Node, Bound, TickGrid, Quantized, tick,
     is_bind_target, as_bind_target, is_tick_grid, as_tick_grid,
@@ -71,8 +71,20 @@ Returned by `Clock.spork` / module `spork`. Body exceptions **fail-fast**: the c
 | `Clock` helper | Meaning |
 | --- | --- |
 | `.unspork(shred)` | Cancel: remove from wake queue, stop gen worker / close async coro, wake joiners; **does not** clear `SimClock` hooks |
+| `.shreds()` | Machine-local `ShredGroup` (also module `shreds()` on the current clock) |
 
-Illegal yield / non-`Dur` await raise `TypeError` from the scheduler without setting `.failed`. **`Join`**: parks the caller on the logical clock until the target shred finishes; re-raises `target.exception` if it failed; cancelled targets count as done without raising. Same-clock only; cannot join self. No wall-clock wait from outside a shred. Structured scopes are later ergonomics.
+### `ShredGroup`
+
+Fail-fast machine-local group. Spork with `group.spork(...)`.
+
+| Form | Behavior |
+| --- | --- |
+| `async with clock.shreds() as g:` | On clean exit, `await g.join()`; on body error, cancel children |
+| `with clock.shreds() as g:` | Tracks children; cancels children on exception exit; does **not** join (gens: `yield from g.join()`) |
+| `g.join()` | `yield from` / `await` — wait for all children; first failure cancels siblings and re-raises |
+| `g.on_step` / `g.on_render` | SimClock-only hooks owned by the group; `off_*` on exit |
+
+Illegal yield / non-`Dur` await raise `TypeError` from the scheduler without setting `.failed`. **`Join`**: parks the caller on the logical clock until the target shred finishes; re-raises `target.exception` if it failed; cancelled targets count as done without raising. Same-clock only; cannot join self. No wall-clock wait from outside a shred.
 
 ### `SimClock` (fixed-timestep)
 
@@ -106,7 +118,8 @@ At each fixed boundary: shreds at that `now` (creation order), then update hooks
 
 | Symbol | Meaning |
 | --- | --- |
-| `spork`, `now` | Context-bound helpers |
+| `spork`, `shreds`, `now` | Context-bound helpers |
+
 | `wait(dur)`, `until(time)` | Suspend helpers |
 | `every(dur)`, `at(time)` | Scheduling helpers |
 | `~dur` | Wait token (`Wait`); async: `await (~dur)` |

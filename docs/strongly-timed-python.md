@@ -46,6 +46,8 @@ A shred can wait for another on the same clock with `yield from other.join()` (g
 
 `clock.unspork(shred)` / `shred.cancel()` removes a shred from the wake queue, stops its gen worker (or closes an async coro), and wakes anyone joined on it. Cancelled shreds are `.done` and `.cancelled` (not `.failed`). Sim hooks are clock-scoped: cancel does **not** unregister `on_step` / `on_render`. `SimClock.reset()` cancels pending shreds the same way so gen workers are not left blocked on their inbox.
 
+Machine-local groups: `async with clock.shreds() as g:` (or `with clock.shreds() as g:` plus `yield from g.join()` for generators). Children use the same `while` / `yield ~d` / `await (~d)` spelling. Fail-fast: the first child failure cancels siblings. Optional `g.on_step` / `g.on_render` on a `SimClock` are unregistered when the group exits.
+
 ## Public API
 
 ```python
