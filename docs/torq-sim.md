@@ -58,16 +58,17 @@ from torq import SimClock, Dur, Time, second, ms, spork, now, lerp
 | `frame(elapsed)` | Accumulator: bank `elapsed * timescale`, drain updates, then one render with `alpha` |
 | `pause()` / `resume()` / `paused` | Freeze `step` / `frame` / `run_ticks` as no-ops |
 | `timescale` | Scale `frame` only (default `1.0`, `>= 0`); `step` ignores it |
-| `on_step` / `on_update` | Fixed-update hooks (aliases; registration order) |
-| `on_render` | Once per `frame` after updates (not on bare `step`) |
+| `on_step` / `on_update` | Fixed-update hooks (aliases; ascending `priority`, default `0`) |
+| `on_render` | Once per `frame` after updates (not on bare `step`; same priority rules) |
 | `clear_hooks` / `off_step` / `off_render` | Drop all or one hook; silent no-op if missing |
 | `accumulator` / `alpha` | Leftover `Dur` and blend factor (usually `[0, 1)`) |
 | `reset()` | Back to origin for a replay loop; hooks stay, shreds clear; pause/timescale/`dt` unchanged |
 | `lerp(a, b, t=None)` | `a + (b - a) * t`; omit `t` to use current `alpha` |
 
 At each fixed boundary: shreds due at that `now` run first (creation order),
-then update hooks (registration order). Same sporks, same hooks, same
-`step` / `frame` sequence → same replay.
+then update hooks in ascending `priority` (default `0`), with registration
+order for ties. Same sporks, same hooks, same `step` / `frame` sequence →
+same replay.
 
 ## `step` — fixed ticks
 
@@ -163,6 +164,42 @@ sim.frame(sim.dt + sim.dt / 2)  # 1 update, leftover alpha 1/2
 `max_steps` caps substeps per frame; leftover duration stays in the
 accumulator so a later `frame` can catch up. Bare `step` does not touch the
 accumulator or call render hooks, and ignores `timescale`.
+
+## Hook priorities
+
+Within each phase (`on_step` / `on_update`, and separately `on_render`), hooks
+dispatch in **ascending `priority`** (default `0`), then **registration order**
+for ties. All-default registrations keep today’s order. `off_*` /
+`clear_hooks` stay identity-based and unchanged in meaning.
+
+junnu’s physics stays at `priority=0`; Laddu’s HUD render prep runs later at a
+higher priority so the draw list is ready after the scene.
+
+```python
+sim = SimClock(second / 60)
+log = []
+
+@sim.on_update
+def junnu_physics():
+    log.append("junnu")
+
+@sim.on_update(priority=10)
+def laddu_hud_prep():
+    log.append("laddu")
+
+sim.step(1)
+assert log == ["junnu", "laddu"]
+
+@sim.on_render
+def scene():
+    pass
+
+@sim.on_render(priority=5)
+def laddu_hud():
+    pass
+
+sim.frame(0 * second)   # scene, then laddu_hud
+```
 
 ## `pause` / `timescale` — freeze or scale advancement
 

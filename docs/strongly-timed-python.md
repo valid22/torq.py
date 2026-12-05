@@ -209,7 +209,7 @@ sim.spork(pulse())
 sim.step(120)                 # now == 2 * second, tick == 120
 ```
 
-Each `step` (alias `run_ticks`) advances `now` by the current `dt`. With a constant `dt` from the origin, `now` stays `tick * dt`, so timing does not accumulate error. At each boundary, shreds due at that `now` run first (creation order), then `on_step` / `on_update` hooks run in registration order. The same sporks, the same hooks, and the same step count replay to the same trace. Ordinary `run` / `advance` still work; prefer `step` when you want the tick counter and hook phase.
+Each `step` (alias `run_ticks`) advances `now` by the current `dt`. With a constant `dt` from the origin, `now` stays `tick * dt`, so timing does not accumulate error. At each boundary, shreds due at that `now` run first (creation order), then `on_step` / `on_update` hooks run in ascending `priority` (default `0`), with registration order for ties — so all-default registrations keep today’s order. The same sporks, the same hooks, and the same step count replay to the same trace. Ordinary `run` / `advance` still work; prefer `step` when you want the tick counter and hook phase.
 
 `set_dt(dur)` (or assigning `.dt`) retunes the fixed quantum for later `step` / `frame` ticks — junnu retunes mid-chase; Laddu’s hook count matches the new `dt`. Keeps the frame accumulator residual (so leftover `>=` the new `dt` still drains on the next `frame`; `alpha` may briefly be `>= 1`). Rejects non-positive `dt`. Same shred/re-entry guards as `reset` / `pause` / `clear_hooks`.
 
@@ -222,7 +222,12 @@ sim = SimClock(second / 60)
 
 @sim.on_update
 def junnu_physics():
-    # fixed dt; same phase as on_step
+    # fixed dt; same phase as on_step; default priority 0
+    pass
+
+@sim.on_update(priority=10)
+def laddu_hud_prep():
+    # higher priority runs after junnu within the update phase
     pass
 
 @sim.on_render
@@ -234,7 +239,7 @@ sim.frame(sim.dt / 2)          # 0 updates, render with alpha 1/2
 sim.frame(sim.dt + sim.dt / 2)  # 1 update, leftover alpha 1/2
 ```
 
-`max_steps` caps substeps per frame; leftover duration stays in the accumulator so a later `frame` can catch up. Bare `step` does not touch the accumulator or call render hooks.
+`max_steps` caps substeps per frame; leftover duration stays in the accumulator so a later `frame` can catch up. Bare `step` does not touch the accumulator or call render hooks. Render hooks use the same ascending-`priority` / registration-order rules.
 
 `pause()` / `resume()` (and `paused`) freeze `step` / `frame` / `run_ticks` as no-ops — junnu freezes the chase while Laddu inspects `alpha`. `timescale` (default `1.0`, `>= 0`) scales only `frame` (`elapsed * timescale`); `step` ignores it; `timescale == 0` freezes `frame` like pause; `paused` wins over timescale. Same shred/re-entry guards as `reset`.
 

@@ -310,23 +310,24 @@ class SimClock(Clock):
     the origin, ``now`` stays ``tick * dt`` so replay does not accumulate
     timing error. At each tick boundary, shreds due at that ``now`` run
     first (creation order), then ``on_step`` / ``on_update`` hooks run in
-    registration order.
+    ascending ``priority`` (default ``0``), with registration order for
+    ties — so all-default registrations keep today's order.
 
     ``set_dt`` (and assigning ``dt``) retunes the fixed quantum used by
     later ``step`` / ``frame`` ticks. The frame accumulator residual is
     kept as-is (so leftover ``>=`` the new ``dt`` still drains on the next
     ``frame``; ``alpha`` may briefly be ``>= 1`` until then). ``frame``
     banks ``elapsed * timescale``, drains as many fixed updates as fit,
-    then fires ``on_render`` once with interpolation ``alpha``. ``pause`` /
-    ``resume`` (and ``paused``) freeze ``step`` / ``frame`` / ``run_ticks``
-    as no-ops; ``paused`` wins over ``timescale``. ``timescale`` (default
-    ``1.0``, must be ``>= 0``) scales only ``frame``; ``0`` freezes
-    ``frame`` like pause while ``step`` still advances. ``reset()`` returns
-    to the origin for replay (hooks stay; pending shreds clear; pause /
-    timescale / ``dt`` unchanged). ``clear_hooks`` / ``off_step`` /
-    ``off_render`` drop registrations without building a new clock.
-    ``lerp(a, b)`` blends with ``alpha`` when ``t`` is omitted. No wall
-    clock.
+    then fires ``on_render`` once with interpolation ``alpha`` (same
+    priority rules). ``pause`` / ``resume`` (and ``paused``) freeze
+    ``step`` / ``frame`` / ``run_ticks`` as no-ops; ``paused`` wins over
+    ``timescale``. ``timescale`` (default ``1.0``, must be ``>= 0``) scales
+    only ``frame``; ``0`` freezes ``frame`` like pause while ``step`` still
+    advances. ``reset()`` returns to the origin for replay (hooks stay;
+    pending shreds clear; pause / timescale / ``dt`` unchanged).
+    ``clear_hooks`` / ``off_step`` / ``off_render`` drop registrations
+    without building a new clock. ``lerp(a, b)`` blends with ``alpha``
+    when ``t`` is omitted. No wall clock.
 
     Hooks see the current clock via contextvars, so ``now()`` / ``spork``
     work inside them.
@@ -340,8 +341,10 @@ class SimClock(Clock):
             raise ValueError("sim dt must be positive")
         self._dt = dt
         self._tick = 0
+        # Entries: (priority, seq, fn) — ascending priority, then registration order.
         self._hooks = []
         self._render_hooks = []
+        self._hook_seq = 0
         self._acc = Dur(0)
         self._stepping = False
         self._paused = False
@@ -428,43 +431,51 @@ class SimClock(Clock):
         self._guard_hook_mutation("set dt on")
         self._dt = dur
 
-    def on_step(self, fn=None):
+    def on_step(self, fn=None, *, priority=0):
         """Register a fixed-update hook, or use as ``@sim.on_step``.
 
-        Hooks run after shreds due at the new tick time, in registration
-        order. Same registrations + same ``step`` / ``frame`` sequence →
-        same replay. ``on_update`` is an alias with game-loop naming.
+        Hooks run after shreds due at the new tick time, in ascending
+        ``priority`` (default ``0``), then registration order for ties.
+        Same registrations + same ``step`` / ``frame`` sequence → same
+        replay. ``on_update`` is an alias with game-loop naming.
+
+        Forms: ``sim.on_step(fn)``, ``sim.on_step(fn, priority=…)``,
+        ``@sim.on_step``, ``@sim.on_step(priority=…)``.
         """
         if fn is None:
             def decorator(hook):
-                return self.on_step(hook)
+                return self.on_step(hook, priority=priority)
 
             return decorator
         if not callable(fn):
             raise TypeError("step hook must be callable")
-        self._hooks.append(fn)
+        self._register_hook(self._hooks, fn, priority)
         return fn
 
-    def on_update(self, fn=None):
+    def on_update(self, fn=None, *, priority=0):
         """Alias for ``on_step`` — fixed-dt update phase of ``frame`` / ``step``."""
-        return self.on_step(fn)
+        return self.on_step(fn, priority=priority)
 
-    def on_render(self, fn=None):
+    def on_render(self, fn=None, *, priority=0):
         """Register a render hook, or use as ``@sim.on_render``.
 
         Fired once at the end of each ``frame``, after any fixed updates
         drained from the accumulator. Read ``alpha`` / ``accumulator`` for
-        interpolation. Registration order; replay-stable with the same
-        ``frame`` sequence. Not called by bare ``step``.
+        interpolation. Ascending ``priority`` (default ``0``), then
+        registration order for ties; replay-stable with the same ``frame``
+        sequence. Not called by bare ``step``.
+
+        Forms: ``sim.on_render(fn)``, ``sim.on_render(fn, priority=…)``,
+        ``@sim.on_render``, ``@sim.on_render(priority=…)``.
         """
         if fn is None:
             def decorator(hook):
-                return self.on_render(hook)
+                return self.on_render(hook, priority=priority)
 
             return decorator
         if not callable(fn):
             raise TypeError("render hook must be callable")
-        self._render_hooks.append(fn)
+        self._register_hook(self._render_hooks, fn, priority)
         return fn
 
     def clear_hooks(self, *, update=True, render=True):
@@ -484,10 +495,7 @@ class SimClock(Clock):
     def off_step(self, fn):
         """Unregister one fixed-update hook. Silent no-op if ``fn`` is absent."""
         self._guard_hook_mutation("unregister a step hook on")
-        try:
-            self._hooks.remove(fn)
-        except ValueError:
-            pass
+        self._unregister_hook(self._hooks, fn)
         return fn
 
     def off_update(self, fn):
@@ -497,11 +505,23 @@ class SimClock(Clock):
     def off_render(self, fn):
         """Unregister one render hook. Silent no-op if ``fn`` is absent."""
         self._guard_hook_mutation("unregister a render hook on")
-        try:
-            self._render_hooks.remove(fn)
-        except ValueError:
-            pass
+        self._unregister_hook(self._render_hooks, fn)
         return fn
+
+    def _register_hook(self, hooks, fn, priority):
+        if isinstance(priority, bool) or not isinstance(priority, int):
+            raise TypeError("priority must be an int")
+        seq = self._hook_seq
+        self._hook_seq += 1
+        hooks.append((priority, seq, fn))
+        hooks.sort(key=lambda entry: (entry[0], entry[1]))
+
+    @staticmethod
+    def _unregister_hook(hooks, fn):
+        for i, (_priority, _seq, hook) in enumerate(hooks):
+            if hook == fn:
+                del hooks[i]
+                return
 
     def _guard_hook_mutation(self, action):
         if getattr(self._tls, "shred", None) is not None:
@@ -622,7 +642,7 @@ class SimClock(Clock):
         self._tick = self._tick + 1
         token = push_clock(self)
         try:
-            for hook in self._hooks:
+            for _priority, _seq, hook in self._hooks:
                 hook()
         finally:
             reset_clock(token)
@@ -630,7 +650,7 @@ class SimClock(Clock):
     def _run_render_hooks(self):
         token = push_clock(self)
         try:
-            for hook in self._render_hooks:
+            for _priority, _seq, hook in self._render_hooks:
                 hook()
         finally:
             reset_clock(token)
