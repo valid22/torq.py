@@ -32,6 +32,7 @@ _MIDI_KINDS = frozenset(
         "pitch_bend",
         "aftertouch",
         "poly_aftertouch",
+        "sysex",
     }
 )
 # Default SMF mapping: 480 TPB at 500_000 µs/beat (= 120 BPM).
@@ -132,6 +133,9 @@ def _cue_to_mido_message(mido, event: "CueEvent"):
             value=event.value,
             time=0,
         )
+    if kind == "sysex":
+        # mido expects the inner payload only (no F0/F7 framing).
+        return mido.Message("sysex", data=list(event.data), time=0)
     raise ValueError(f"not a MIDI cue kind: {kind!r}")
 
 
@@ -176,11 +180,39 @@ def _normalize_dmx_channels(channel_values: ChannelMap) -> tuple[tuple[int, int]
     return tuple(out)
 
 
+def _normalize_sysex_data(data) -> bytes:
+    """Normalize sysex payload bytes (without ``F0``/``F7`` framing).
+
+    Accepts ``bytes`` / ``bytearray`` or a sequence of ints in ``0–255``.
+    Empty payloads are rejected.
+    """
+    if isinstance(data, (bytes, bytearray)):
+        payload = bytes(data)
+    elif isinstance(data, str):
+        raise TypeError(
+            "sysex data must be bytes or a sequence of ints 0–255, not str"
+        )
+    else:
+        try:
+            items = list(data)
+        except TypeError as exc:
+            raise TypeError(
+                "sysex data must be bytes or a sequence of ints 0–255"
+            ) from exc
+        payload = bytes(
+            _as_int(item, "sysex data byte", lo=0, hi=255) for item in items
+        )
+    if not payload:
+        raise ValueError("sysex data must be non-empty")
+    return payload
+
+
 class CueEvent:
     """One stamped cue on the logical timeline.
 
-    MIDI kinds use ``channel`` (0–15). DMX uses ``universe`` and sorted
-    ``channels`` ``(address, value)`` pairs.
+    MIDI kinds use ``channel`` (0–15). Sysex uses ``data`` (payload bytes
+    without ``F0``/``F7``). DMX uses ``universe`` and sorted ``channels``
+    ``(address, value)`` pairs.
     """
 
     __slots__ = (
@@ -193,6 +225,7 @@ class CueEvent:
         "value",
         "universe",
         "channels",
+        "data",
         "index",
     )
 
@@ -208,6 +241,7 @@ class CueEvent:
         value: Optional[int] = None,
         universe: Optional[int] = None,
         channels: Optional[tuple[tuple[int, int], ...]] = None,
+        data: Optional[bytes] = None,
         index: int = 0,
     ):
         if not isinstance(time, Time):
@@ -221,6 +255,7 @@ class CueEvent:
         self.value = value
         self.universe = universe
         self.channels = channels
+        self.data = data
         self.index = index
 
     def as_tuple(self):
@@ -235,6 +270,7 @@ class CueEvent:
             self.value,
             self.universe,
             self.channels,
+            self.data,
             self.index,
         )
 
@@ -275,6 +311,8 @@ class CueEvent:
                     f"value={self.value}",
                 ]
             )
+        elif self.kind == "sysex":
+            parts.append(f"data={self.data!r}")
         elif self.kind == "dmx":
             parts.extend([f"universe={self.universe}", f"channels={self.channels}"])
         parts.append(f"index={self.index}")
@@ -305,6 +343,9 @@ class CueBackend:
     def poly_aftertouch(self, channel: int, note: int, value: int) -> None:
         return None
 
+    def sysex(self, data: bytes) -> None:
+        return None
+
     def dmx(self, universe: int, channels: Sequence[tuple[int, int]]) -> None:
         return None
 
@@ -316,9 +357,10 @@ class StubBackend(CueBackend):
     are tracked, and DMX updates merge into per-universe 512-slot frames
     (channel 1 → index 0) the way a real DMX buffer holds levels between
     partial updates. Last program / pitch-bend / aftertouch (channel pressure)
-    per channel, and last poly aftertouch per ``(channel, note)``, are
-    remembered for inspection (bend uses MIDI 0–16383; center is 8192;
-    aftertouch / poly aftertouch are 0–127).
+    per channel, last poly aftertouch per ``(channel, note)``, and last
+    sysex payload, are remembered for inspection (bend uses MIDI 0–16383;
+    center is 8192; aftertouch / poly aftertouch are 0–127; sysex is raw
+    payload bytes without ``F0``/``F7``).
     """
 
     def __init__(self):
@@ -329,6 +371,7 @@ class StubBackend(CueBackend):
         self._bends: dict[int, int] = {}
         self._aftertouch: dict[int, int] = {}
         self._poly_aftertouch: dict[tuple[int, int], int] = {}
+        self._sysex: Optional[bytes] = None
 
     def note_on(self, channel: int, note: int, velocity: int) -> None:
         self.sent.append(("note_on", channel, note, velocity))
@@ -365,6 +408,11 @@ class StubBackend(CueBackend):
         self.sent.append(("poly_aftertouch", channel, note, value))
         self._poly_aftertouch[(channel, note)] = value
 
+    def sysex(self, data: bytes) -> None:
+        payload = bytes(data)
+        self.sent.append(("sysex", payload))
+        self._sysex = payload
+
     def dmx(self, universe: int, channels: Sequence[tuple[int, int]]) -> None:
         pairs = tuple(channels)
         self.sent.append(("dmx", universe, pairs))
@@ -391,6 +439,10 @@ class StubBackend(CueBackend):
     def last_poly_aftertouch(self, channel: int, note: int) -> Optional[int]:
         """Most recent poly aftertouch (0–127) for ``(channel, note)``, or ``None``."""
         return self._poly_aftertouch.get((channel, note))
+
+    def last_sysex(self) -> Optional[bytes]:
+        """Most recent sysex payload (no ``F0``/``F7``), or ``None``."""
+        return self._sysex
 
     def frame(self, universe: int) -> bytes:
         """Current 512-byte DMX frame for ``universe`` (zeros if untouched)."""
@@ -432,6 +484,7 @@ class StubBackend(CueBackend):
         self._bends.clear()
         self._aftertouch.clear()
         self._poly_aftertouch.clear()
+        self._sysex = None
 
 
 class CompositeBackend(CueBackend):
@@ -478,6 +531,10 @@ class CompositeBackend(CueBackend):
     def poly_aftertouch(self, channel: int, note: int, value: int) -> None:
         for backend in self.backends:
             backend.poly_aftertouch(channel, note, value)
+
+    def sysex(self, data: bytes) -> None:
+        for backend in self.backends:
+            backend.sysex(data)
 
     def dmx(self, universe: int, channels: Sequence[tuple[int, int]]) -> None:
         for backend in self.backends:
@@ -619,6 +676,10 @@ class MidoBackend(CueBackend):
                 "polytouch", channel=channel, note=note, value=value
             )
         )
+
+    def sysex(self, data: bytes) -> None:
+        # mido expects the inner payload only (no F0/F7 framing).
+        self._send(self._mido.Message("sysex", data=list(data)))
 
     def dmx(self, universe: int, channels: Sequence[tuple[int, int]]) -> None:
         # MIDI ports do not carry DMX; leave a no-op so mixed schedules work.
@@ -820,6 +881,25 @@ class CueSchedule:
         """Alias for :meth:`poly_aftertouch` (per-note pressure)."""
         return self.poly_aftertouch(channel, note, value)
 
+    def sysex(self, data) -> CueEvent:
+        """System exclusive; ``data`` is payload bytes without ``F0``/``F7``.
+
+        Accepts ``bytes`` / ``bytearray`` or a sequence of ints ``0–255``.
+        Empty payloads are rejected. Kind name is ``sysex``. Maps to mido
+        ``Message('sysex', data=…)`` on live and SMF paths (mido adds the
+        framing bytes itself).
+        """
+        payload = _normalize_sysex_data(data)
+        event = CueEvent(
+            self._now(),
+            "sysex",
+            data=payload,
+            index=self._seq,
+        )
+        self._record(event)
+        self._backend.sysex(payload)
+        return event
+
     def dmx(self, universe: int, channel_values: ChannelMap) -> CueEvent:
         uni = _as_int(universe, "dmx universe", lo=0, hi=65535)
         channels = _normalize_dmx_channels(channel_values)
@@ -850,15 +930,16 @@ class CueSchedule:
         """Build a Standard MIDI File from stamped MIDI cues (requires ``mido``).
 
         Maps ``note_on`` / ``note_off`` / ``cc`` / ``program_change`` /
-        ``pitch_bend`` / ``aftertouch`` / ``poly_aftertouch`` to ``mido``
-        messages. Absolute tick times come from logical ``Time`` seconds under
-        a fixed tempo::
+        ``pitch_bend`` / ``aftertouch`` / ``poly_aftertouch`` / ``sysex`` to
+        ``mido`` messages. Absolute tick times come from logical ``Time``
+        seconds under a fixed tempo::
 
             ticks = round(seconds * ticks_per_beat * 1_000_000 / tempo)
 
         Defaults are ``ticks_per_beat=480`` and ``tempo=500_000`` µs/beat
         (120 BPM). ``type`` is ``0`` (one track) or ``1`` (tempo track +
-        one MIDI track).
+        one MIDI track). Sysex payloads are the inner bytes only (no
+        ``F0``/``F7``); mido adds framing on encode.
 
         **DMX is omitted** from the file (lighting is not SMF). When
         ``warn_skipped`` is true, a ``UserWarning`` reports how many DMX

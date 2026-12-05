@@ -169,7 +169,7 @@ clock.advance(second)
 
 ## MIDI / DMX cues
 
-junnu stamps program, bend, notes, channel pressure, and a DMX bump on the same logical clock. Offline `events()` is deterministic. Full surface: [torq-cues.md](./torq-cues.md).
+junnu stamps program, bend, notes, channel pressure, a tiny sysex dump, and a DMX bump on the same logical clock. Offline `events()` is deterministic. Full surface: [torq-cues.md](./torq-cues.md).
 
 ```python
 from torq.cues import CueSchedule
@@ -185,6 +185,7 @@ def junnu_phrase():
     cues.pitch_bend(0, 9000)
     cues.aftertouch(0, 72)  # channel pressure (alias: channel_pressure)
     cues.poly_aftertouch(0, 60, 88)  # per-note (alias: polyphonic_aftertouch)
+    cues.sysex(bytes([0x43, 0x12, 0x00]))  # payload without F0/F7
     yield 250 * ms
     cues.note_off(0, 60)
     cues.cc(0, 1, 64)
