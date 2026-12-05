@@ -5,7 +5,7 @@ import time
 import unittest
 from pathlib import Path
 
-from torq import Clock, Time, minute, ms, samp, second
+from torq import Clock, Join, Time, minute, ms, samp, second, spork
 from torq.examples import run_metronome, run_two_shreds
 
 
@@ -255,6 +255,121 @@ class ClockTest(unittest.TestCase):
         self.assertFalse(shred.failed)
         self.assertIsNone(shred.exception)
         self.assertEqual(shred.mode, "done")
+
+    def test_gen_join_waits_for_peer(self):
+        clock = Clock()
+        log = []
+
+        def worker():
+            log.append(("w", clock.now))
+            yield second
+            log.append(("w", clock.now))
+
+        def boss(peer):
+            log.append(("b", clock.now))
+            yield from peer.join()
+            log.append(("b", clock.now))
+
+        worker_shred = clock.spork(worker())
+        self.assertIsInstance(worker_shred.join(), Join)
+        clock.spork(boss(worker_shred))
+        clock.run()
+        self.assertEqual(
+            log,
+            [
+                ("w", _zero()),
+                ("b", _zero()),
+                ("w", _zero() + second),
+                ("b", _zero() + second),
+            ],
+        )
+        self.assertTrue(worker_shred.done)
+        self.assertEqual(clock.now, _zero() + second)
+
+    def test_gen_join_already_done_is_immediate(self):
+        clock = Clock()
+        log = []
+
+        def quick():
+            log.append("q")
+            return
+            yield  # make generator
+
+        def boss(peer):
+            yield second
+            log.append("before")
+            yield from peer.join()
+            log.append("after")
+
+        peer = clock.spork(quick())
+        clock.spork(boss(peer))
+        clock.run()
+        self.assertEqual(log, ["q", "before", "after"])
+        self.assertEqual(clock.now, _zero() + second)
+
+    def test_gen_join_failed_peer_reraises(self):
+        clock = Clock()
+        log = []
+
+        def bad():
+            yield second
+            raise ValueError("laddu fell")
+
+        def boss(peer):
+            log.append("wait")
+            yield from peer.join()
+            log.append("never")
+
+        peer = clock.spork(bad())
+        clock.spork(boss(peer))
+        with self.assertRaisesRegex(ValueError, "laddu fell"):
+            clock.run()
+        # Fail-fast from the bad shred; joiner is woken into the queue.
+        self.assertEqual(log, ["wait"])
+        self.assertTrue(peer.failed)
+        self.assertEqual(len(clock._queue), 1)
+        self.assertEqual(clock._queue[0].mode, "join")
+        with self.assertRaisesRegex(ValueError, "laddu fell"):
+            clock.run()
+        self.assertEqual(log, ["wait"])
+
+    def test_gen_cannot_join_self(self):
+        clock = Clock()
+
+        def loop():
+            yield from here.join()
+
+        here = clock.spork(loop())
+        with self.assertRaisesRegex(TypeError, "join the running shred"):
+            clock.run()
+
+    def test_gen_join_async_peer(self):
+        clock = Clock()
+        log = []
+
+        async def worker():
+            log.append(("w", clock.now))
+            await (~second)
+            log.append(("w", clock.now))
+
+        def boss(peer):
+            log.append(("b", clock.now))
+            yield from peer.join()
+            log.append(("b", clock.now))
+
+        with clock:
+            peer = spork(worker)
+            clock.spork(boss(peer))
+        clock.run()
+        self.assertEqual(
+            log,
+            [
+                ("w", _zero()),
+                ("b", _zero()),
+                ("w", _zero() + second),
+                ("b", _zero() + second),
+            ],
+        )
 
     def test_two_runs_match(self):
         self.assertEqual(run_two_shreds(Clock()), run_two_shreds(Clock()))

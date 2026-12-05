@@ -32,6 +32,39 @@ def _as_generator(obj):
     raise TypeError("cannot spork a non-generator")
 
 
+class Join:
+    """Suspend until a shred finishes. Use ``yield from s.join()`` or ``await s.join()``.
+
+    Not a ``Dur``: the scheduler parks the caller until ``target`` is done (or
+    failed). If the target failed, resumes by re-raising ``target.exception``.
+    No wall-clock wait — only logical-time suspension inside a shred.
+    """
+
+    __slots__ = ("target",)
+
+    def __init__(self, target):
+        if not isinstance(target, Shred):
+            raise TypeError("join target must be a Shred")
+        self.target = target
+
+    def __iter__(self):
+        target = self.target
+        if not target.done:
+            yield self
+        if target.exception is not None:
+            raise target.exception
+
+    def __await__(self):
+        target = self.target
+        if not target.done:
+            yield self
+        if target.exception is not None:
+            raise target.exception
+
+    def __repr__(self):
+        return f"<join Shred(index={self.target.index})>"
+
+
 class Shred:
     """One shred on a clock. ``index`` is the creation order.
 
@@ -39,19 +72,24 @@ class Shred:
     the exception on ``exception`` and setting ``mode`` to ``"error"``.
     Normal completion sets ``mode`` to ``"done"``. Scheduler rejects
     (illegal yield / non-``Dur`` await) raise without marking a body failure.
+
+    ``yield from shred.join()`` / ``await shred.join()`` parks another shred
+    until this one finishes (see :class:`Join`).
     """
 
-    def __init__(self, index, *, kind, handle):
+    def __init__(self, index, *, kind, handle, clock=None):
         self.index = index
         self.kind = kind  # "gen" | "async"
         self.handle = handle
         self.gen = handle if kind == "gen" else None
         self.coro = handle if kind == "async" else None
+        self.clock = clock
         self.wake = Time(0)
         self.tail = False
         self.order = index
         self.mode = "yield" if kind == "gen" else "async"
         self.exception = None
+        self._joiners = []
         self.inbox = queue.SimpleQueue()
         self.thread = None
 
@@ -68,6 +106,15 @@ class Shred:
     def _fail(self, exc):
         self.exception = exc
         self.mode = "error"
+
+    def join(self):
+        """Wait until this shred finishes.
+
+        Generators: ``yield from shred.join()``. Async: ``await shred.join()``.
+        Re-raises ``exception`` if this shred failed. Logical time only — not a
+        wall-clock block from outside a shred.
+        """
+        return Join(self)
 
     def __repr__(self):
         return f"Shred(index={self.index}, kind={self.kind!r}, mode={self.mode!r})"
@@ -139,7 +186,7 @@ class Clock:
         return self._spork_gen(_as_generator(obj))
 
     def _spork_gen(self, gen):
-        shred = Shred(self._next_index, kind="gen", handle=gen)
+        shred = Shred(self._next_index, kind="gen", handle=gen, clock=self)
         self._next_index += 1
         ctx = contextvars.copy_context()
 
@@ -161,7 +208,7 @@ class Clock:
         return shred
 
     def _spork_async(self, coro):
-        shred = Shred(self._next_index, kind="async", handle=coro)
+        shred = Shred(self._next_index, kind="async", handle=coro, clock=self)
         self._next_index += 1
         self._schedule_normal(shred, self._now)
         return shred
@@ -228,9 +275,11 @@ class Clock:
             raise RuntimeError("torq scheduler desynchronized")
         if kind == "error":
             shred._fail(payload)
+            self._wake_joiners(shred)
             raise payload
         if kind == "done":
             shred.mode = "done"
+            self._wake_joiners(shred)
             return
         if kind == "advanced":
             return
@@ -241,7 +290,7 @@ class Clock:
         raise RuntimeError(f"torq scheduler saw {kind!r}")
 
     def _resume_async(self, shred):
-        """Step a coroutine until it awaits Wait/Dur or finishes.
+        """Step a coroutine until it awaits Wait/Dur/Join or finishes.
 
         Driven by this clock only — never ``asyncio.run`` or the event loop.
         Body exceptions are recorded on the shred, then re-raised (fail-fast).
@@ -252,13 +301,19 @@ class Clock:
                 value = shred.coro.send(None)
             except StopIteration:
                 shred.mode = "done"
+                self._wake_joiners(shred)
                 return
             except BaseException as exc:
                 shred._fail(exc)
+                self._wake_joiners(shred)
                 raise
+            if isinstance(value, Join):
+                self._park_join(shred, value)
+                shred.mode = "join"
+                return
             if not isinstance(value, Dur):
                 raise TypeError(
-                    "async shreds may only await (~dur) (Wait); "
+                    "async shreds may only await (~dur) or shred.join(); "
                     f"got {type(value).__name__}"
                 )
             self._accept_yield(shred, value)
@@ -267,6 +322,10 @@ class Clock:
             self._tls.shred = None
 
     def _accept_yield(self, shred, value):
+        if isinstance(value, Join):
+            self._park_join(shred, value)
+            shred.mode = "join"
+            return
         if not isinstance(value, Dur):
             raise TypeError("cannot yield a non-dur")
         if value.seconds < 0:
@@ -275,6 +334,29 @@ class Clock:
             self._schedule_zero(shred)
         else:
             self._schedule_normal(shred, self._now + value)
+
+    def _park_join(self, shred, join):
+        """Park ``shred`` until ``join.target`` finishes (same clock only)."""
+        target = join.target
+        if target is shred:
+            raise TypeError("cannot join the running shred")
+        if target.clock is not self:
+            raise TypeError("cannot join a shred from another clock")
+        if target.done:
+            # Join.__iter__/__await__ normally skips the yield when already
+            # done; if we still see a Join, continue at this now.
+            self._schedule_zero(shred)
+            return
+        target._joiners.append(shred)
+
+    def _wake_joiners(self, shred):
+        """Schedule shreds parked on ``shred.join()`` at the current ``now``."""
+        joiners = shred._joiners
+        if not joiners:
+            return
+        shred._joiners = []
+        for joiner in joiners:
+            self._schedule_zero(joiner)
 
     def _schedule_normal(self, shred, wake):
         shred.wake = wake

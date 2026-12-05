@@ -42,6 +42,8 @@ The waiting shred with the earliest wake time runs next. When two shreds wake at
 
 If a shred body raises, the drive **fail-fast** aborts: the original exception propagates out of `run` / `advance` / a sim tick, and the shred records it on `Shred.exception` with `mode == "error"` (so `.failed` / `.done` are true). Sibling shreds may still be queued. Scheduler rejects (illegal yield, non-`Dur` await) raise without marking a body failure.
 
+A shred can wait for another on the same clock with `yield from other.join()` (generators) or `await other.join()` (async). That parks the caller until `other` finishes; if `other` failed, the join re-raises `other.exception`. This is logical-time suspension only — not a wall-clock block from ordinary code outside a shred.
+
 ## Public API
 
 ```python
