@@ -9,9 +9,10 @@ Python-valid core vocabulary (one global meaning per form)::
     x.send(y, z)     explicit fan-out to many targets
 
 Existing timing idioms stay unchanged: ``with``, ``while``, ``yield ~d``,
-``await (~d)``, unary ``+``. Audio-domain extras live on UGens
-(``node * gain``, ``AudioSink << source``); other domain extras (``|``
-lanes, ``%`` grids, lab ``.probe`` / ``.mark``) land in separate PRs.
+``await (~d)``, unary ``+``. Domain extras already shipped: audio
+``node * gain`` / ``AudioSink << source``; MIDI/DMX ``|`` lane tags; lab
+``.probe`` / ``.mark`` on ``torq.lab.Sensor`` / ``Metric``. Remaining:
+sim ``%`` grids in a later PR.
 """
 
 from __future__ import annotations

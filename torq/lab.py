@@ -11,6 +11,12 @@ per-trial stubs without wiping prior DAQ ``records``. Optional ``shuffle`` and
 Timelines and sessions export through JSON-safe ``as_dict`` / ``to_json``
 helpers (stdlib ``json`` only) and a wide trial CSV via ``to_csv`` /
 ``dumps_session_csv`` (stdlib ``csv``).
+
+Lab domain sugar on shared patching: ``Sensor`` / ``Metric`` support
+``.probe()`` (attach/read instrumentation) and ``.mark(...)`` (annotation).
+Bind with ``@`` / ``.on`` to a ``Clock`` or ``LabEngine``; route with ``>>`` /
+``.to`` / ``.send``. No ``%`` for lab sample windows — use ``Window(..., rate=)``
+or bind a clock instead.
 """
 
 from __future__ import annotations
@@ -23,6 +29,7 @@ import random
 from fractions import Fraction
 
 from torq.context import current_clock
+from torq.ops import Flow
 from torq.types import Dur, Time
 
 _KIND_ORDER = {
@@ -189,6 +196,132 @@ class Window:
             and self.channels == other.channels
             and self.rate == other.rate
         )
+
+
+class LabEngine:
+    """Named lab / DAQ engine bind target for ``@`` / ``.on(...)``."""
+
+    __torq_engine__ = True
+    __torq_bind_target__ = True
+    __slots__ = ("name",)
+
+    def __init__(self, name: str):
+        if not isinstance(name, str) or not name:
+            raise TypeError("lab engine name must be a non-empty string")
+        self.name = name
+
+    def __repr__(self):
+        return f"LabEngine({self.name!r})"
+
+    def __eq__(self, other):
+        if not isinstance(other, LabEngine):
+            return NotImplemented
+        return self.name == other.name
+
+    def __hash__(self):
+        return hash((LabEngine, self.name))
+
+
+def engine(name: str) -> LabEngine:
+    """Return a named lab/DAQ engine bind target (``x @ engine("daq-1")``)."""
+    return LabEngine(name)
+
+
+class _LabHandle(Flow):
+    """Shared base for :class:`Sensor` and :class:`Metric`.
+
+    Lab domain sugar: :meth:`probe` attaches an instrumentation handle;
+    :meth:`mark` stamps annotations. Participates in shared ``>>`` / ``.to`` /
+    ``.send`` / ``@`` / ``.on``. Not a substitute for ``Protocol.mark``.
+    """
+
+    __slots__ = ("name", "_outs", "_probed", "_marks")
+    kind = "handle"
+
+    def __init__(self, name: str):
+        if not isinstance(name, str) or not name:
+            raise TypeError(f"{self.kind} name must be a non-empty string")
+        self.name = name
+        self._outs = []
+        self._probed = False
+        self._marks = []
+
+    @property
+    def probed(self) -> bool:
+        """True after :meth:`probe` has been called."""
+        return self._probed
+
+    @property
+    def outs(self) -> tuple:
+        """Targets reached by ``.to`` / ``>>`` / ``.send`` (insertion order)."""
+        return tuple(self._outs)
+
+    @property
+    def marks(self) -> tuple:
+        """Annotations as ``(name, when_or_None, payload)`` in stamp order."""
+        return tuple(self._marks)
+
+    def probe(self):
+        """Attach/read an instrumentation handle. Returns ``self`` for chaining.
+
+        Typical style::
+
+            temp = sensor("temp_c").probe().on(clock)
+            temp.mark("baseline")
+        """
+        self._probed = True
+        return self
+
+    def mark(self, name, *, when=None, payload=None):
+        """Stamp a lab marker / annotation on this handle.
+
+        ``when`` may be a :class:`~torq.types.Time`, :class:`~torq.types.Dur`,
+        or ``None`` (untimed annotation). Distinct from :meth:`Protocol.mark`,
+        which places timeline edges inside a protocol plan.
+        """
+        if not isinstance(name, str) or not name:
+            raise TypeError("mark name must be a non-empty string")
+        if when is not None and not isinstance(when, (Time, Dur)):
+            raise TypeError("mark when must be Time, Dur, or None")
+        self._marks.append((name, when, payload))
+        return self
+
+    def to(self, target):
+        if target is None:
+            raise TypeError("cannot hand off to None")
+        self._outs.append(target)
+        return target
+
+    def clear(self) -> None:
+        """Drop recorded outs and marks; leave probed state unchanged."""
+        self._outs.clear()
+        self._marks.clear()
+
+    def __repr__(self):
+        flag = ", probed" if self._probed else ""
+        return f"{type(self).__name__}({self.name!r}{flag})"
+
+
+class Sensor(_LabHandle):
+    """Named lab sensor handle (``.probe`` / ``.mark`` + shared patching)."""
+
+    kind = "sensor"
+
+
+class Metric(_LabHandle):
+    """Named lab metric handle (``.probe`` / ``.mark`` + shared patching)."""
+
+    kind = "metric"
+
+
+def sensor(name: str) -> Sensor:
+    """Create a :class:`Sensor` handle (``sensor("temp_c").probe()``)."""
+    return Sensor(name)
+
+
+def metric(name: str) -> Metric:
+    """Create a :class:`Metric` handle (``metric("rpm").probe()``)."""
+    return Metric(name)
 
 
 class TimelineEvent:
@@ -1474,8 +1607,11 @@ def dumps_session_csv(session):
 
 __all__ = [
     "DAQDevice",
+    "LabEngine",
+    "Metric",
     "Protocol",
     "SampleRecord",
+    "Sensor",
     "Session",
     "Stimulus",
     "StimulusDriver",
@@ -1487,5 +1623,8 @@ __all__ = [
     "Window",
     "dumps_session_csv",
     "dumps_timeline",
+    "engine",
     "loads_timeline",
+    "metric",
+    "sensor",
 ]

@@ -99,7 +99,7 @@ write_wav("beep.wav", buf, engine.sample_rate)
 | **Audio / synth** | `torq.audio.AudioEngine` | In-process UGens + embedded STK (Clarinet…Saxofony, Rhodey/BeeThree FM, ModalBar with `controlChange`, NRev, JCRev, PRCRev, Chorus) on torq.py’s sample clock; `*` gain / `<<` sink patch; offline WAV; optional PortAudio |
 | **MIDI / DMX cues** | `torq.cues.CueSchedule`; `\|` lane tags | Note/CC/program/bend/aftertouch/poly aftertouch/sysex/DMX stamps; `(midi.note(…) \| ch(n)) >> cues` / `(dmx.cue(…) \| u(n)) >> cues`; deterministic `events()`; SMF export (optional `mido`); stub / `mido` / composite sinks |
 | **Sim ticks** | `SimClock(dt)` | Fixed-timestep `step` / accumulator `frame` + `set_dt` / hook `priority` / `pause` / `timescale` / `reset` / `clear_hooks` / `lerp`; replay-stable |
-| **Lab protocols** | `torq.lab.Protocol` / `Session` | Stimuli, DAQ windows, planned `inject` steps, multi-trial sessions with shuffle / ISI jitter; JSON-safe Timeline/session export + Session CSV; stubs |
+| **Lab protocols** | `torq.lab.Protocol` / `Session`; `sensor` / `metric` | Stimuli, DAQ windows, planned `inject` steps, multi-trial sessions with shuffle / ISI jitter; JSON-safe Timeline/session export + Session CSV; `.probe()` / `.mark()` handles (no `%`); stubs |
 
 ### Shared patching
 
@@ -131,8 +131,8 @@ with clock:
 
 Audio UGens share the same vocabulary — bind then route, or chain with `>>` —
 plus audio sugar (`*` gain, `<<` into sinks). Prefer one patch direction per
-line; parenthesize mixes with `@`. Other domain extras (`|` lanes, `%` grids,
-lab `.probe`/`.mark`) come later:
+line; parenthesize mixes with `@`. MIDI/DMX `|` lanes and lab `.probe`/`.mark`
+are shipped; sim `%` grids come later:
 
 ```python
 from torq.audio import AudioEngine
