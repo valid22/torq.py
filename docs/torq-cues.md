@@ -50,8 +50,49 @@ Peers that talk MIDI/DMX over wall time are a different job — see [compare.md]
 from torq import Clock, ms, second, spork
 from torq.cues import (
     CueSchedule, StubBackend, MidoBackend, CompositeBackend, has_mido,
+    midi, dmx, ch, u, note,  # lane tags + builders
 )
 ```
+
+## Lane tags (`|`) — channel / universe only
+
+MIDI/DMX extra: tag a cue with a lane, then hand it to a `CueSchedule` with
+`>>` / `.to(...)`. **Not** a general typed handoff (that stays `.to` on shared
+`Flow` / `Node`). Parenthesize mixes with `>>` — `|` is looser than `>>`.
+
+junnu builds a note, tags channel 2, and stamps; Laddu’s wash hits universe 1:
+
+```python
+from torq import Clock, ms, second, spork
+from torq.cues import CueSchedule, midi, dmx, ch
+
+clock = Clock()
+cues = CueSchedule(clock)
+
+def junnu_lanes():
+    (midi.note(48, velocity=96) | midi.ch(2)) >> cues
+    (midi.cc(74, 64) | ch(2)) >> cues          # ch is also a free function
+    yield 250 * ms
+    (dmx.cue({1: 255, 2: 128}) | dmx.u(1)) >> cues
+    yield second
+
+with clock:
+    spork(junnu_lanes)
+clock.run()
+# note_on/cc on channel 2 @ 0; dmx universe 1 @ 0.25s
+```
+
+| Form | Meaning |
+| --- | --- |
+| `midi.ch(n)` / `ch(n)` | MIDI channel lane `0–15` |
+| `dmx.u(n)` / `u(n)` | DMX universe lane |
+| `midi.note` / `note_off` / `cc` / … | Untagged MIDI builders (then `\| ch`) |
+| `dmx.cue({ch: val, …})` | Untagged DMX map (then `\| u`) |
+| `(cue \| lane) >> schedule` | Stamp onto `CueSchedule` at logical `now` |
+
+Untagged cues raise if you `>>` a schedule without a lane. Wrong-domain lanes
+(`note \| u(1)`, `dmx.cue(…) \| ch(0)`) and plain `int \| ch(n)` raise
+`TypeError` — never silent bitwise OR.
 
 ## Offline phrase
 

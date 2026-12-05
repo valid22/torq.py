@@ -9,9 +9,16 @@ from torq.cues import (
     CueBackend,
     CueEvent,
     CueSchedule,
+    DmxCue,
+    MidiCue,
     MidoBackend,
     StubBackend,
+    ch,
+    dmx,
     has_mido,
+    midi,
+    note,
+    u,
 )
 
 
@@ -711,6 +718,117 @@ class CueScheduleTest(unittest.TestCase):
         self.assertEqual(skipped, 1)
         kinds = [m.type for m in mid.tracks[0] if not m.is_meta]
         self.assertEqual(kinds, ["note_on", "note_off"])
+
+
+class LaneTagTest(unittest.TestCase):
+    """MIDI/DMX ``|`` lane tags — channel / universe only, not general handoff."""
+
+    def test_midi_note_ch_then_rshift_stamps(self):
+        clock = Clock()
+        cues = CueSchedule(clock)
+        stub = StubBackend()
+        cues.backend = stub
+
+        def junnu_phrase():
+            # Draft spelling + module helpers
+            (midi.note(48, velocity=96) | midi.ch(2)) >> cues
+            (note(60) | ch(1)).to(cues)
+            yield 100 * ms
+            (midi.note_off(48) | ch(2)) >> cues
+
+        clock.spork(junnu_phrase())
+        clock.run()
+        events = cues.events()
+        self.assertEqual(
+            [(e.kind, e.channel, e.note, e.velocity) for e in events],
+            [
+                ("note_on", 2, 48, 96),
+                ("note_on", 1, 60, 100),
+                ("note_off", 2, 48, 0),
+            ],
+        )
+        self.assertEqual(stub.sent[0], ("note_on", 2, 48, 96))
+
+    def test_midi_cc_program_bend_pressure_lanes(self):
+        clock = Clock()
+        cues = CueSchedule(clock)
+
+        def laddu():
+            (midi.cc(74, 64) | ch(3)) >> cues
+            (midi.program_change(12) | ch(3)) >> cues
+            (midi.pitch_bend(8192) | ch(3)) >> cues
+            (midi.aftertouch(72) | ch(3)) >> cues
+            (midi.poly_aftertouch(60, 88) | ch(3)) >> cues
+            yield second
+
+        clock.spork(laddu())
+        clock.run()
+        kinds = [e.kind for e in cues.events()]
+        self.assertEqual(
+            kinds,
+            ["cc", "program_change", "pitch_bend", "aftertouch", "poly_aftertouch"],
+        )
+        self.assertTrue(all(e.channel == 3 for e in cues.events()))
+
+    def test_dmx_universe_lane(self):
+        clock = Clock()
+        cues = CueSchedule(clock)
+        stub = StubBackend()
+        cues.backend = stub
+
+        def junnu_wash():
+            (dmx.cue({1: 255, 2: 128}) | dmx.u(1)) >> cues
+            yield 50 * ms
+            (dmx.cue({1: 0}) | u(1)) >> cues
+
+        clock.spork(junnu_wash())
+        clock.run()
+        events = cues.events()
+        self.assertEqual(events[0].kind, "dmx")
+        self.assertEqual(events[0].universe, 1)
+        self.assertEqual(events[0].channels, ((1, 255), (2, 128)))
+        self.assertEqual(stub.level(1, 1), 0)  # after second stamp
+
+    def test_retag_replaces_lane(self):
+        tagged = note(60) | ch(1)
+        self.assertEqual(tagged.channel, 1)
+        again = tagged | ch(4)
+        self.assertEqual(again.channel, 4)
+        self.assertIsInstance(again, MidiCue)
+
+        levels = dmx.cue({5: 200}) | u(0)
+        self.assertEqual(levels.universe, 0)
+        self.assertEqual((levels | u(9)).universe, 9)
+
+    def test_rejects_wrong_lane_and_plain_int(self):
+        with self.assertRaises(TypeError):
+            note(60) | u(1)  # DMX lane on MIDI cue
+        with self.assertRaises(TypeError):
+            dmx.cue({1: 1}) | ch(0)  # MIDI lane on DMX cue
+        with self.assertRaises(TypeError):
+            60 | ch(1)  # plain int — not bitwise OR
+        with self.assertRaises(TypeError):
+            {1: 255} | u(1)
+
+    def test_untagged_rshift_requires_lane(self):
+        cues = CueSchedule(Clock())
+        with self.assertRaises(TypeError):
+            note(60) >> cues
+        with self.assertRaises(TypeError):
+            dmx.cue({1: 10}) >> cues
+
+    def test_not_general_handoff_to_node(self):
+        from torq import Node
+
+        with self.assertRaises(TypeError):
+            (note(60) | ch(1)).to(Node("out"))
+        with self.assertRaises(TypeError):
+            (dmx.cue({1: 1}) | u(0)) >> Node("engine")
+
+    def test_lane_builders_are_flow(self):
+        self.assertIsInstance(note(60), MidiCue)
+        self.assertIsInstance(dmx.cue({1: 1}), DmxCue)
+        self.assertIsInstance((note(60) | ch(0)) >> CueSchedule(Clock()), CueEvent)
 
 
 if __name__ == "__main__":

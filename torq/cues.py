@@ -7,6 +7,15 @@ to a Standard MIDI File when optional ``mido`` is installed (DMX is skipped).
 Live, an optional backend (``StubBackend``, ``MidoBackend`` when ``mido`` is
 installed, or ``CompositeBackend``) receives each cue as it is stamped.
 
+Lane sugar (MIDI/DMX only): build an untagged cue, tag a channel or universe
+with ``|``, then hand off to a schedule::
+
+    (midi.note(60) | midi.ch(1)) >> cues
+    (dmx.cue({1: 255}) | dmx.u(2)) >> cues
+
+``|`` is **not** a general typed handoff (use shared ``.to`` / ``>>`` on
+``Flow`` / ``Node`` for that). Always parenthesize mixes with ``>>``.
+
 This module does not sleep on the wall clock and does not advance the
 scheduler; it only records (and optionally dispatches) at the current
 logical time.
@@ -19,6 +28,7 @@ from fractions import Fraction
 from typing import Mapping, Optional, Sequence, Union
 
 from torq.context import current_clock
+from torq.ops import Flow
 from torq.types import Time
 
 _NUMBER = (int, float, Fraction)
@@ -205,6 +215,311 @@ def _normalize_sysex_data(data) -> bytes:
     if not payload:
         raise ValueError("sysex data must be non-empty")
     return payload
+
+
+# --- MIDI/DMX lane tags (`|`) -------------------------------------------------
+# Restricted sugar: channel / universe tagging only. Not a general handoff.
+# Style: always parenthesize mixes with ``>>`` — ``(note(60) | ch(1)) >> cues``.
+
+
+class MidiChannel:
+    """MIDI channel lane tag (0–15). Right operand of ``cue | ch(n)``."""
+
+    __slots__ = ("_channel",)
+
+    def __init__(self, channel: int):
+        self._channel = _as_int(channel, "midi channel", lo=0, hi=15)
+
+    @property
+    def channel(self) -> int:
+        return self._channel
+
+    def __repr__(self):
+        return f"ch({self._channel})"
+
+    def __ror__(self, other):
+        # ``plain | ch(n)`` with a non-cue left (e.g. ``int``) must not silently
+        # fall through to bitwise OR.
+        raise TypeError(
+            f"cannot apply midi channel lane to {type(other).__name__}; "
+            "left operand must be a MIDI cue (e.g. note(...), cc(...))"
+        )
+
+
+class DmxUniverse:
+    """DMX universe lane tag. Right operand of ``cue | u(n)``."""
+
+    __slots__ = ("_universe",)
+
+    def __init__(self, universe: int):
+        self._universe = _as_int(universe, "dmx universe", lo=0, hi=65535)
+
+    @property
+    def universe(self) -> int:
+        return self._universe
+
+    def __repr__(self):
+        return f"u({self._universe})"
+
+    def __ror__(self, other):
+        raise TypeError(
+            f"cannot apply dmx universe lane to {type(other).__name__}; "
+            "left operand must be a DMX cue (e.g. dmx.cue(...))"
+        )
+
+
+def ch(channel: int) -> MidiChannel:
+    """MIDI channel lane ``0–15`` for ``midi_cue | ch(n)``."""
+    return MidiChannel(channel)
+
+
+def u(universe: int) -> DmxUniverse:
+    """DMX universe lane for ``dmx_cue | u(n)``."""
+    return DmxUniverse(universe)
+
+
+class MidiCue(Flow):
+    """Channel-free MIDI cue payload; tag with ``| ch(n)``, then ``>>`` a schedule.
+
+    Builders: :func:`note`, :func:`note_off`, :func:`cc`, :func:`program_change`,
+    :func:`pitch_bend`, :func:`aftertouch`, :func:`poly_aftertouch` (also under
+    the :data:`midi` namespace). Sysex has no channel lane — stamp via
+    :meth:`CueSchedule.sysex` as usual.
+    """
+
+    __slots__ = (
+        "kind",
+        "note",
+        "velocity",
+        "controller",
+        "value",
+        "_channel",
+    )
+
+    def __init__(
+        self,
+        kind: str,
+        *,
+        note: Optional[int] = None,
+        velocity: Optional[int] = None,
+        controller: Optional[int] = None,
+        value: Optional[int] = None,
+        channel: Optional[int] = None,
+    ):
+        if kind not in _MIDI_KINDS - {"sysex"}:
+            raise ValueError(f"unsupported midi cue kind {kind!r}")
+        self.kind = kind
+        self.note = note
+        self.velocity = velocity
+        self.controller = controller
+        self.value = value
+        self._channel = (
+            None
+            if channel is None
+            else _as_int(channel, "midi channel", lo=0, hi=15)
+        )
+
+    @property
+    def channel(self) -> Optional[int]:
+        return self._channel
+
+    def __or__(self, other):
+        if not isinstance(other, MidiChannel):
+            raise TypeError(
+                "MIDI cues only accept midi.ch(n) / ch(n) lane tags; "
+                "typed handoff stays .to(...)"
+            )
+        return MidiCue(
+            self.kind,
+            note=self.note,
+            velocity=self.velocity,
+            controller=self.controller,
+            value=self.value,
+            channel=other.channel,
+        )
+
+    def to(self, target):
+        if not isinstance(target, CueSchedule):
+            raise TypeError(
+                f"cannot hand off MIDI cue to {type(target).__name__}; "
+                "expected a CueSchedule (use .to / >> after | ch(n))"
+            )
+        if self._channel is None:
+            raise TypeError(
+                "MIDI cue needs a channel lane before >> schedule; "
+                "use (cue | ch(n)) >> cues"
+            )
+        ch_n = self._channel
+        kind = self.kind
+        if kind == "note_on":
+            return target.note_on(ch_n, self.note, self.velocity)
+        if kind == "note_off":
+            return target.note_off(ch_n, self.note, self.velocity)
+        if kind == "cc":
+            return target.cc(ch_n, self.controller, self.value)
+        if kind == "program_change":
+            return target.program_change(ch_n, self.value)
+        if kind == "pitch_bend":
+            return target.pitch_bend(ch_n, self.value)
+        if kind == "aftertouch":
+            return target.aftertouch(ch_n, self.value)
+        if kind == "poly_aftertouch":
+            return target.poly_aftertouch(ch_n, self.note, self.value)
+        raise TypeError(f"cannot stamp midi kind {kind!r}")
+
+    def __repr__(self):
+        parts = [f"kind={self.kind!r}"]
+        if self._channel is not None:
+            parts.append(f"channel={self._channel}")
+        if self.note is not None:
+            parts.append(f"note={self.note}")
+        if self.velocity is not None:
+            parts.append(f"velocity={self.velocity}")
+        if self.controller is not None:
+            parts.append(f"controller={self.controller}")
+        if self.value is not None:
+            parts.append(f"value={self.value}")
+        return f"MidiCue({', '.join(parts)})"
+
+
+class DmxCue(Flow):
+    """Universe-free DMX channel map; tag with ``| u(n)``, then ``>>`` a schedule."""
+
+    __slots__ = ("_channels", "_universe")
+
+    def __init__(self, channel_values: ChannelMap, *, universe: Optional[int] = None):
+        self._channels = _normalize_dmx_channels(channel_values)
+        self._universe = (
+            None
+            if universe is None
+            else _as_int(universe, "dmx universe", lo=0, hi=65535)
+        )
+
+    @property
+    def channels(self) -> tuple[tuple[int, int], ...]:
+        return self._channels
+
+    @property
+    def universe(self) -> Optional[int]:
+        return self._universe
+
+    def __or__(self, other):
+        if not isinstance(other, DmxUniverse):
+            raise TypeError(
+                "DMX cues only accept dmx.u(n) / u(n) lane tags; "
+                "typed handoff stays .to(...)"
+            )
+        return DmxCue(self._channels, universe=other.universe)
+
+    def to(self, target):
+        if not isinstance(target, CueSchedule):
+            raise TypeError(
+                f"cannot hand off DMX cue to {type(target).__name__}; "
+                "expected a CueSchedule (use .to / >> after | u(n))"
+            )
+        if self._universe is None:
+            raise TypeError(
+                "DMX cue needs a universe lane before >> schedule; "
+                "use (cue | u(n)) >> cues"
+            )
+        return target.dmx(self._universe, self._channels)
+
+    def __repr__(self):
+        parts = [f"channels={self._channels}"]
+        if self._universe is not None:
+            parts.append(f"universe={self._universe}")
+        return f"DmxCue({', '.join(parts)})"
+
+
+def note(pitch: int, velocity: int = 100) -> MidiCue:
+    """Build an untagged ``note_on`` cue (tag with ``| ch(n)``)."""
+    return MidiCue(
+        "note_on",
+        note=_as_int(pitch, "midi note", lo=0, hi=127),
+        velocity=_as_int(velocity, "midi velocity", lo=0, hi=127),
+    )
+
+
+def note_off(pitch: int, velocity: int = 0) -> MidiCue:
+    """Build an untagged ``note_off`` cue (tag with ``| ch(n)``)."""
+    return MidiCue(
+        "note_off",
+        note=_as_int(pitch, "midi note", lo=0, hi=127),
+        velocity=_as_int(velocity, "midi velocity", lo=0, hi=127),
+    )
+
+
+def cc(controller: int, value: int) -> MidiCue:
+    """Build an untagged control-change cue (tag with ``| ch(n)``)."""
+    return MidiCue(
+        "cc",
+        controller=_as_int(controller, "midi controller", lo=0, hi=127),
+        value=_as_int(value, "midi cc value", lo=0, hi=127),
+    )
+
+
+def program_change(program: int) -> MidiCue:
+    """Build an untagged program-change cue (tag with ``| ch(n)``)."""
+    return MidiCue(
+        "program_change",
+        value=_as_int(program, "midi program", lo=0, hi=127),
+    )
+
+
+def pitch_bend(value: int) -> MidiCue:
+    """Build an untagged pitch-bend cue; absolute ``0–16383`` (center ``8192``)."""
+    return MidiCue(
+        "pitch_bend",
+        value=_as_int(value, "midi pitch bend", lo=0, hi=16383),
+    )
+
+
+def aftertouch(value: int) -> MidiCue:
+    """Build an untagged channel-aftertouch cue (tag with ``| ch(n)``)."""
+    return MidiCue(
+        "aftertouch",
+        value=_as_int(value, "midi aftertouch", lo=0, hi=127),
+    )
+
+
+def poly_aftertouch(pitch: int, value: int) -> MidiCue:
+    """Build an untagged poly-aftertouch cue (tag with ``| ch(n)``)."""
+    return MidiCue(
+        "poly_aftertouch",
+        note=_as_int(pitch, "midi note", lo=0, hi=127),
+        value=_as_int(value, "midi poly aftertouch", lo=0, hi=127),
+    )
+
+
+def dmx_cue(channel_values: ChannelMap) -> DmxCue:
+    """Build an untagged DMX channel map (tag with ``| u(n)``)."""
+    return DmxCue(channel_values)
+
+
+class _MidiNamespace:
+    """Draft spelling: ``midi.note(60) | midi.ch(2)``."""
+
+    ch = staticmethod(ch)
+    note = staticmethod(note)
+    note_off = staticmethod(note_off)
+    cc = staticmethod(cc)
+    program_change = staticmethod(program_change)
+    pitch_bend = staticmethod(pitch_bend)
+    aftertouch = staticmethod(aftertouch)
+    channel_pressure = staticmethod(aftertouch)
+    poly_aftertouch = staticmethod(poly_aftertouch)
+    polyphonic_aftertouch = staticmethod(poly_aftertouch)
+
+
+class _DmxNamespace:
+    """Draft spelling: ``dmx.cue({1: 255}) | dmx.u(1)``."""
+
+    u = staticmethod(u)
+    cue = staticmethod(dmx_cue)
+
+
+midi = _MidiNamespace()
+dmx = _DmxNamespace()
 
 
 class CueEvent:
@@ -1055,7 +1370,23 @@ __all__ = [
     "CueBackend",
     "CueEvent",
     "CueSchedule",
+    "DmxCue",
+    "DmxUniverse",
+    "MidiChannel",
+    "MidiCue",
     "MidoBackend",
     "StubBackend",
+    "aftertouch",
+    "cc",
+    "ch",
+    "dmx",
+    "dmx_cue",
     "has_mido",
+    "midi",
+    "note",
+    "note_off",
+    "pitch_bend",
+    "poly_aftertouch",
+    "program_change",
+    "u",
 ]

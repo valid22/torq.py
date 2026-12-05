@@ -93,10 +93,11 @@ Shreds may be generators (`yield dur` or `yield ~dur`) or `async def` driven by 
 
 ### Shared patching operators (`torq.ops` / re-exported)
 
-Cross-domain Python-valid shortcuts. One global meaning each. Audio extras
-(`*` / `<<`) are on UGens below; other domain extras (`|` lanes, `%` grids,
-lab `.probe`/`.mark`) are separate later PRs. Existing `with` / `while` /
-`yield ~d` / `await (~d)` / unary `+` stay unchanged.
+Cross-domain Python-valid shortcuts. One global meaning each. Existing
+`with` / `while` / `yield ~d` / `await (~d)` / unary `+` stay unchanged.
+Audio extras (`*` gain / `<<` sinks) are on UGens below; MIDI/DMX also ships
+`|` lane tags (`ch` / `u`) — see the cues section. Other domain extras
+(`%` grids, lab `.probe`/`.mark`) are separate later PRs.
 
 | Form | Meaning |
 | --- | --- |
@@ -164,10 +165,24 @@ and `dac << src` / `blackhole << src` (`AudioSink` only).
 from torq.cues import (
     CueSchedule, CueEvent, CueBackend,
     StubBackend, MidoBackend, CompositeBackend, has_mido,
+    midi, dmx, ch, u, note, MidiCue, DmxCue,
 )
 ```
 
 Cue stamps ride Torque’s logical clock (shreds + `yield` / `await (~d)`). Offline `events()` is deterministic. Live backends are optional.
+
+### Lane tags (`|`) — MIDI/DMX only
+
+Channel / universe tagging sugar (not general handoff). Parenthesize with `>>`:
+`(midi.note(60) | midi.ch(1)) >> cues`.
+
+| Symbol | Meaning |
+| --- | --- |
+| `ch(n)` / `midi.ch(n)` | MIDI channel lane `0–15` (`MidiChannel`) |
+| `u(n)` / `dmx.u(n)` | DMX universe lane (`DmxUniverse`) |
+| `note` / `note_off` / `cc` / `program_change` / `pitch_bend` / `aftertouch` / `poly_aftertouch` | Untagged `MidiCue` builders (also under `midi.*`) |
+| `dmx.cue(channels)` / `dmx_cue(...)` | Untagged `DmxCue` channel map |
+| `(cue \| lane) >> CueSchedule` | Stamp at logical `now` (same as the schedule methods) |
 
 | Symbol | Meaning |
 | --- | --- |

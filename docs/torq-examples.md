@@ -202,6 +202,8 @@ Runnable helper: `torq.examples.run_shared_patching`.
 | `a >> b` / `a.to(b)` | stream / signal / event flow (handoff) |
 | `x @ c` / `x.on(c)` | bind to clock or engine → `Bound` |
 | `x.send(y, z, …)` | explicit fan-out (≥1 target) |
+| `(midi.note(…) \| ch(n)) >> cues` | MIDI channel lane tag (cues only) |
+| `(dmx.cue(…) \| u(n)) >> cues` | DMX universe lane tag (cues only) |
 
 ## Run until / advance
 
