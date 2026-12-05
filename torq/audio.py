@@ -7,6 +7,13 @@ ChucK's ``=>`` is not valid Python. Connections use shared patching ops::
     osc.send(pan, engine.blackhole)
     osc @ engine          # bind; same as osc.on(engine)
 
+Audio-domain extras (type-disjoint with Dur math / shared core)::
+
+    (osc * 0.3) >> dac    # AudioNode × number → Gain
+    dac << (noise * 0.05) # AudioSink << source ≡ source >> sink
+
+``~`` wait tokens stay on ``Dur`` / ``Wait`` (unchanged).
+
 The native graph (``torq._audio``) owns sample rendering. Offline mono and
 stereo render always work. Live PortAudio output works when a device exists;
 ``has_output_device()`` reports availability.
@@ -40,13 +47,25 @@ def _as_float(value, what: str) -> float:
     return float(value)
 
 
+def _as_gain_factor(value) -> float:
+    """Number → float gain; reject bools and non-numerics (Dur keeps its own ``*``)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float, Fraction)):
+        raise TypeError(
+            f"cannot scale AudioNode by {type(value).__name__}; expected a number"
+        )
+    return float(value)
+
+
 class UGen(Flow):
-    """One node in an ``AudioEngine`` graph.
+    """One node in an ``AudioEngine`` graph (audio-domain ``AudioNode``).
 
     Inherits shared ``>>`` / ``.to`` / ``.send`` / ``@`` / ``.on`` from
     :class:`torq.ops.Flow`. ``.to`` / ``>>`` connect inside this engine;
     ``.send`` fans out to several UGens; ``@`` / ``.on`` bind a clock or
     this engine (binding a *different* ``AudioEngine`` raises ``TypeError``).
+
+    Audio sugar: ``node * gain`` inserts a :class:`Gain` (not fan-out).
+    Reverse patch ``<<`` is only on :class:`AudioSink` (``dac`` / ``blackhole``).
     """
 
     __slots__ = ("engine", "id")
@@ -69,8 +88,40 @@ class UGen(Flow):
             raise TypeError("cannot bind ugen to a different audio engine")
         return Bound(self, target)
 
+    def __mul__(self, other):
+        """``node * g`` → insert ``Gain(g)`` and return it (AudioNode gain only)."""
+        try:
+            factor = _as_gain_factor(other)
+        except TypeError:
+            return NotImplemented
+        gain = Gain(self.engine, factor)
+        self.to(gain)
+        return gain
+
     def __repr__(self):
         return f"{type(self).__name__}(id={self.id})"
+
+
+# Draft / docs name for the audio left operand of ``*``.
+AudioNode = UGen
+
+
+class AudioSink(UGen):
+    """Terminal graph sink (``dac`` / ``blackhole``).
+
+    ``sink << source`` is the reverse of ``source >> sink`` (same connect;
+    returns the sink). Prefer one patch direction per expression.
+    """
+
+    __slots__ = ()
+
+    def __lshift__(self, other: "UGen") -> "AudioSink":
+        if not isinstance(other, UGen):
+            return NotImplemented
+        result = other.to(self)
+        if result is NotImplemented:
+            return NotImplemented
+        return self
 
 
 class _Osc(UGen):
@@ -483,8 +534,8 @@ class AudioEngine:
         if channels not in (1, 2):
             raise ValueError("channels must be 1 or 2")
         self._raw = _audio.Engine(sample_rate, channels)
-        self.dac = UGen(self, self._raw.dac_id())
-        self.blackhole = UGen(self, self._raw.blackhole_id())
+        self.dac = AudioSink(self, self._raw.dac_id())
+        self.blackhole = AudioSink(self, self._raw.blackhole_id())
 
     @property
     def sample_rate(self) -> int:

@@ -1,13 +1,15 @@
-"""Shared domain operators: @ / .on / .to / .send / >>."""
+"""Shared domain operators: @ / .on / .to / .send / >> (+ audio * / <<)."""
 
 import unittest
 
 from torq import (
     Bound,
     Clock,
+    Dur,
     Flow,
     Node,
     SimClock,
+    Wait,
     as_bind_target,
     is_bind_target,
     ms,
@@ -174,6 +176,92 @@ class AudioFlowTest(unittest.TestCase):
         osc = a.SinOsc(220)
         with self.assertRaises(TypeError):
             osc @ b
+
+
+@unittest.skipIf(AudioEngine is None, "torq._audio not built")
+class AudioDomainSugarTest(unittest.TestCase):
+    """Audio extras only: ``*`` gain on AudioNode; ``<<`` on AudioSink; keep ``~``."""
+
+    def test_mul_inserts_gain_and_scales_render(self):
+        from torq.audio import AudioNode, Gain, UGen
+
+        engine = AudioEngine(48_000)
+        osc = engine.SinOsc(440)
+        self.assertIs(AudioNode, UGen)
+        self.assertIsInstance(osc, AudioNode)
+        scaled = osc * 0.25
+        self.assertIsInstance(scaled, Gain)
+        self.assertAlmostEqual(scaled.gain, 0.25)
+        self.assertIs(scaled >> engine.dac, engine.dac)
+        quiet = engine.render(4800)
+
+        engine2 = AudioEngine(48_000)
+        osc2 = engine2.SinOsc(440)
+        loud = (osc2 * 0.8) >> engine2.dac
+        self.assertIs(loud, engine2.dac)
+        louder = engine2.render(4800)
+
+        import numpy as np
+
+        self.assertGreater(float(np.max(np.abs(louder))), float(np.max(np.abs(quiet))) * 2)
+
+    def test_mul_rejects_non_number_and_leaves_dur_math(self):
+        engine = AudioEngine(48_000)
+        osc = engine.SinOsc(220)
+        with self.assertRaises(TypeError):
+            osc * "soft"
+        with self.assertRaises(TypeError):
+            osc * True
+        # Dur × number stays duration math (type-disjoint from AudioNode gain).
+        self.assertEqual((100 * ms) * 2, 200 * ms)
+        self.assertIsInstance(~(50 * ms), Wait)
+        self.assertIsInstance(~(Dur(1) / 10), Wait)
+
+    def test_bound_mul_delegates_gain(self):
+        from torq.audio import Gain
+
+        engine = AudioEngine(48_000)
+        osc = engine.SinOsc(330)
+        scaled = (osc @ engine) * 0.4
+        self.assertIsInstance(scaled, Gain)
+        self.assertAlmostEqual(scaled.gain, 0.4)
+
+    def test_sink_lshift_equals_rshift(self):
+        from torq.audio import AudioSink
+
+        engine = AudioEngine(48_000)
+        self.assertIsInstance(engine.dac, AudioSink)
+        self.assertIsInstance(engine.blackhole, AudioSink)
+        osc = engine.SinOsc(440)
+        self.assertIs(engine.dac << (osc * 0.2), engine.dac)
+        buf = engine.render(2400)
+        import numpy as np
+
+        self.assertGreater(float(np.max(np.abs(buf))), 0.05)
+
+        # blackhole << source is silent at dac
+        engine2 = AudioEngine(48_000)
+        loud = engine2.SinOsc(440)
+        self.assertIs(engine2.blackhole << (loud * 1.0), engine2.blackhole)
+        silent = engine2.render(1000)
+        np.testing.assert_array_equal(silent, np.zeros(1000, dtype=np.float32))
+
+    def test_lshift_only_on_sink_not_mid_chain_gain(self):
+        engine = AudioEngine(48_000)
+        osc = engine.SinOsc(110)
+        mid = engine.Gain(0.5)
+        with self.assertRaises(TypeError):
+            mid << osc
+
+    def test_core_ops_unchanged_alongside_sugar(self):
+        engine = AudioEngine(48_000)
+        osc = engine.SinOsc(440)
+        bus = engine.Gain(0.3)
+        self.assertIs(osc.to(bus), bus)
+        self.assertIs(osc.send(engine.blackhole), osc)
+        bound = osc @ engine
+        self.assertIsInstance(bound, Bound)
+        self.assertIs((osc * 0.1) >> engine.dac, engine.dac)
 
 
 if __name__ == "__main__":
