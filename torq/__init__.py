@@ -5,6 +5,8 @@ Async: ``async def`` + ``await (~d)`` on the same logical clock (not asyncio).
 Ergonomics: ``with clock:``, ``spork`` / ``now``, ``~d``, ``t ^ d``, ``@every``,
 ``Pat`` / ``p["x-x-"]``, optional ``@shred`` for unary ``+``.
 Shared patching: ``>>``, ``@`` / ``.on``, ``.to``, ``.send`` (see ``torq.ops``).
+Shared values/events: ``Shared`` / ``clock.shared()`` on the logical clock
+(not a PySim capacity Store).
 Sim sugar: ``event % tick(n)`` / ``event % sim.grid(n)`` grid quantize.
 Lab: ``Protocol``, ``Session``, ``Stimulus``, ``Window`` for timed stimuli and
 DAQ windows (see ``torq.lab``).
@@ -13,6 +15,7 @@ DAQ windows (see ``torq.lab``).
 from torq.clock import Clock, GroupJoin, Join, Shred, ShredGroup, SimClock, lerp
 from torq.context import current_clock
 from torq.ergo import Pat, ShredCall, ShredFn, at, every, now, p, shred, shreds, spork, until, wait
+from torq.shared import Shared, SharedEvent, SharedValue, SharedWait
 from torq.lab import (
     DAQDevice,
     LabEngine,
@@ -66,6 +69,10 @@ __all__ = [
     "SampleRecord",
     "Sensor",
     "Session",
+    "Shared",
+    "SharedEvent",
+    "SharedValue",
+    "SharedWait",
     "Shred",
     "ShredCall",
     "ShredFn",
