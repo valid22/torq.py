@@ -1,0 +1,80 @@
+name: Deploy docs to GitHub Pages
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "docs/**"
+      - ".github/workflows/docs-pages.yml"
+      - ".github/scripts/rewrite-mint-pages-base.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: github-pages-docs
+  cancel-in-progress: true
+
+# Mintlify rejects --base-path /torq.py (dots not allowed). Export with a
+# sentinel base path, then rewrite to /torq.py for project Pages:
+# https://valid22.github.io/torq.py/
+env:
+  MINT_BASE_SENTINEL: /__TORQ_BASE__
+  PAGES_BASE_PATH: /torq.py
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Validate Mintlify docs
+        working-directory: docs
+        run: |
+          npx -y mint@latest validate
+          npx -y mint@latest broken-links
+
+      - name: Export Mintlify static site (sentinel base path)
+        working-directory: docs
+        run: npx -y mint@latest export --base-path "$MINT_BASE_SENTINEL" --output ../export.zip
+
+      - name: Unpack, rewrite base path, prepare artifact
+        run: |
+          set -euo pipefail
+          rm -rf site
+          mkdir site
+          unzip -q export.zip -d site
+          # Offline launchers are not used on GitHub Pages.
+          rm -f site/serve.js "site/Start Docs.bat" "site/Start Docs.command"
+          touch site/.nojekyll
+          python3 .github/scripts/rewrite-mint-pages-base.py site \
+            --sentinel "$MINT_BASE_SENTINEL" \
+            --base "$PAGES_BASE_PATH"
+          # Sanity: router + assets must target the project path.
+          grep -q "var b=\"${PAGES_BASE_PATH}\"" site/index.html
+          grep -q "\"basePath\":\"${PAGES_BASE_PATH}\"" site/index.html
+          test -d "site/_mintlify/assets"
+          test -f site/favicon.svg
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

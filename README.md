@@ -300,7 +300,12 @@ session.run(
 
 ## Documentation
 
-**API docs (Mintlify):** curated site rooted at [`docs/`](docs/) (`docs.json` + MDX). Preview locally with the Mintlify CLI:
+**API docs (Mintlify):** curated site rooted at [`docs/`](docs/) (`docs.json` + MDX).
+
+- **Mintlify:** https://torq-py.mintlify.site/
+- **GitHub Pages:** https://valid22.github.io/torq.py/
+
+Pushes to `main` that touch `docs/` redeploy both hosts (`.github/workflows/mintlify.yml` + `.github/workflows/docs-pages.yml`). Local preview:
 
 ```bash
 npm i -g mint   # or: npx mint@latest …
