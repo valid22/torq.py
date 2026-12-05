@@ -8,7 +8,7 @@ on the same logical clock:
 
 ```python
 from torq import Clock, ms
-from torq.lab import Protocol, Session, StubDAQ, StubDriver
+from torq.lab import Protocol, Session, StubDAQ, StubDriver, dumps_session_csv
 
 proto = (
     Protocol("meow-trial")
@@ -31,8 +31,9 @@ session.run(clock, trials=3, driver=driver, daq=daq)
 
 assert len(session.trials) == 3
 assert len(daq.records) == 3
-# identical schedules → identical JSON snapshot on a second run
+# identical schedules → identical JSON / CSV on a second run
 blob = session.to_json(sort_keys=True)
+csv_text = dumps_session_csv(session)  # or session.to_csv("junnu.csv")
 ```
 
 Scientific-instrument helpers on the same logical clock as musical shreds.
@@ -43,7 +44,8 @@ always builds a deterministic offline `Timeline` with no devices — including
 scheduled `inject` edges. `Session` repeats a template protocol across N
 trials on one clock, with optional deterministic trial **shuffle** and
 **ISI jitter**. Timeline and session snapshots are JSON-safe via `as_dict` /
-`to_json` (stdlib `json`).
+`to_json` (stdlib `json`); sessions also export a wide trial CSV via
+`to_csv` / `dumps_session_csv` (stdlib `csv`).
 
 ## Imports
 
@@ -52,9 +54,9 @@ from torq import Clock, ms, second
 from torq.lab import (
     Protocol, Session, TrialResult, Stimulus, Window, Timeline,
     StimulusDriver, DAQDevice, SampleRecord,
-    StubDriver, StubDAQ, dumps_timeline, loads_timeline,
+    StubDriver, StubDAQ, dumps_timeline, loads_timeline, dumps_session_csv,
 )
-# or: from torq import Protocol, Session, StubDriver, StubDAQ, dumps_timeline
+# or: from torq import Protocol, Session, StubDriver, StubDAQ, dumps_timeline, dumps_session_csv
 ```
 
 ## Mental model
@@ -68,6 +70,7 @@ from torq.lab import (
 | `TrialResult` | Per-trial timeline, fired edges, `planned_index`, effective `isi` |
 | `Timeline` | Sorted offline edges: open/on/mark/inject/off/close; `as_dict` / `to_json` |
 | `dumps_timeline` / `loads_timeline` | Stdlib JSON round-trip for plan timelines |
+| `dumps_session_csv` / `Session.to_csv` | Wide trial CSV from session snapshot fields |
 | `StimulusDriver` / `DAQDevice` | Base interfaces — subclass for real TTL/ADC |
 | `StubDriver` / `StubDAQ` | Recording stubs — lines, arm/disarm, inject, `SampleRecord` |
 
@@ -234,6 +237,36 @@ assert loads_timeline(dumps_timeline(planned)) == planned
 
 blob = session.to_json(sort_keys=True)  # identical text on a second identical run
 json.loads(blob)                        # trials / isi / records all plain JSON
+```
+
+## Session CSV export
+
+junnu finishes a shuffled block and hands Laddu a spreadsheet-friendly CSV —
+same snapshot fields as `as_dict()`, flattened to one row per trial (stdlib
+`csv` only; nested timeline / fired / records stay in JSON).
+
+| API | Role |
+| --- | --- |
+| `dumps_session_csv(session)` | Deterministic CSV text |
+| `Session.to_csv(path_or_file)` | Write that text to a path or file object |
+
+Header columns (wide; session metadata repeated on every trial row):
+
+`name`, `session_isi`, `shuffle`, `seed`, `isi_jitter`, `order`, `index`,
+`planned_index`, `origin`, `isi`
+
+- Rational times match JSON (`session_isi`, `origin`, trial `isi`).
+- `shuffle` is `true` / `false`; blank `seed` / `isi_jitter` when unused.
+- Multi-value cells join with `;` (`order` planned indices; range
+  `isi_jitter` as `lo;hi` rationals).
+- An unrun session yields the header only.
+
+```python
+from torq.lab import dumps_session_csv
+
+session.run(clock, trials=5, driver=driver, daq=daq, shuffle=True, seed=7)
+text = dumps_session_csv(session)       # identical on a second identical run
+session.to_csv("junnu-block.csv")       # Laddu opens it in a spreadsheet
 ```
 
 ## Richer driver / DAQ surfaces
