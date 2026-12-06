@@ -25,6 +25,44 @@ from torq import Clock, Shred, ShredGroup, Join, ms, spork, shreds
 
 Illegal yield / non-`Dur` await raise `TypeError` from the scheduler without setting `.failed`.
 
+## Yield / await spork sugar
+
+Inside a live shred, yielding or awaiting a **sporkable** is the same as `spork(...)` and returns the `Shred` handle (no time advance). Waiting on `Dur` / `Wait` / `~d` is unchanged. Explicit `spork` and unary `+` stay.
+
+| Form | Meaning |
+| --- | --- |
+| `s = yield child` / `s = yield child()` | Gen shred: spork a generator, gen fn, coroutine, async fn, or `@shred` wrapper → `Shred` |
+| `s = await child` / `s = await child(...)` | Async shred: spork via an awaitable `@shred` wrapper (`ShredFn` / `ShredCall`) → `Shred` |
+| `yield ~d` / `await (~d)` | Wait (unchanged) |
+
+Plain `await inner()` on a bare coroutine still **composes inline** in the same shred (not spork). Use `spork(inner)`, `yield inner`, or `@shred` + `await` to launch a sibling.
+
+```python
+from torq import Clock, ms, shred, spork
+
+clock = Clock()
+
+def laddu():
+    yield 100 * ms
+
+def junnu():
+    s = yield laddu          # same as spork(laddu); s is the Shred
+    yield from s.join()
+
+@shred
+async def blink():
+    await (~(50 * ms))
+
+async def host():
+    s = await blink          # @shred enables await spork sugar
+    await s.join()
+
+clock.spork(junnu())
+with clock:
+    spork(host)
+clock.run()
+```
+
 ## Join
 
 `Join` parks the caller on the logical clock until the target shred finishes:

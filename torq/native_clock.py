@@ -27,6 +27,17 @@ def _unwrap(obj):
     return obj if inner is None else inner
 
 
+def _is_sporkable(obj):
+    """Same accept rules as ``Clock.spork`` / yield-await spork sugar."""
+    if getattr(obj, "__torq_fn__", None) is not None:
+        return True
+    if inspect.iscoroutinefunction(obj) or inspect.iscoroutine(obj):
+        return True
+    if inspect.isgeneratorfunction(obj) or inspect.isgenerator(obj):
+        return True
+    return False
+
+
 def _as_generator(obj):
     obj = _unwrap(obj)
     if inspect.isgenerator(obj):
@@ -78,6 +89,11 @@ class NativeClock:
         return _minute
 
     def spork(self, obj):
+        """Start a shred; returns a VM shred id (``int``).
+
+        Inside a live shred, ``yield`` / ``await`` of a sporkable is the same
+        sugar as ``Clock`` and resumes with that id (mirrors ``spork``'s return).
+        """
         obj = _unwrap(obj)
         if inspect.iscoroutinefunction(obj):
             return self._spork_async(obj())
@@ -85,13 +101,20 @@ class NativeClock:
             return self._spork_async(obj)
         gen = _as_generator(obj)
         shred_id = self._vm.spork()
-        self._shreds[shred_id] = ("gen", gen)
+        self._shreds[shred_id] = ("gen", gen, None)
         return shred_id
 
     def _spork_async(self, coro):
         shred_id = self._vm.spork()
-        self._shreds[shred_id] = ("async", coro)
+        self._shreds[shred_id] = ("async", coro, None)
         return shred_id
+
+    def _spork_sugar(self, value):
+        if isinstance(value, Dur):
+            return None
+        if not _is_sporkable(value):
+            return None
+        return self.spork(value)
 
     def run(self, until=None):
         if self._running:
@@ -125,28 +148,39 @@ class NativeClock:
                 shred_id, now_samples = item
                 if now_samples != self._vm.now_samples():
                     raise RuntimeError("native now drifted from the popped wake")
-                kind, handle = self._shreds[shred_id]
+                kind, handle, pending_send = self._shreds[shred_id]
                 self._running = True
                 try:
-                    try:
-                        if kind == "async":
-                            value = handle.send(None)
-                        else:
-                            value = next(handle)
-                    except StopIteration:
-                        continue
+                    while True:
+                        try:
+                            send_val = pending_send
+                            pending_send = None
+                            self._shreds[shred_id] = (kind, handle, None)
+                            value = handle.send(send_val)
+                        except StopIteration:
+                            break
+                        child = self._spork_sugar(value)
+                        if child is not None:
+                            pending_send = child
+                            self._shreds[shred_id] = (kind, handle, pending_send)
+                            continue
+                        if not isinstance(value, Dur):
+                            raise TypeError(
+                                "async shreds may only await (~dur) (Wait) or a "
+                                "sporkable (@shred wrapper); "
+                                f"got {type(value).__name__}"
+                                if kind == "async"
+                                else (
+                                    "cannot yield a non-dur (yield Dur/~d to wait, "
+                                    "or a generator/coroutine/@shred sporkable to spork)"
+                                )
+                            )
+                        if value.seconds < 0:
+                            raise TypeError("cannot advance by a negative duration")
+                        self._vm.yield_dur(shred_id, self._dur_samples(value))
+                        break
                 finally:
                     self._running = False
-                if not isinstance(value, Dur):
-                    raise TypeError(
-                        "async shreds may only await (~dur) (Wait); "
-                        f"got {type(value).__name__}"
-                        if kind == "async"
-                        else "cannot yield a non-dur"
-                    )
-                if value.seconds < 0:
-                    raise TypeError("cannot advance by a negative duration")
-                self._vm.yield_dur(shred_id, self._dur_samples(value))
         finally:
             reset_clock(token)
 

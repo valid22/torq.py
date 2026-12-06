@@ -42,6 +42,7 @@ from torq.audio import AudioEngine, write_wav, has_output_device
 ## Mental model
 
 - One logical `now` (`Time`) shared across domains. Advancing happens via `yield dur`, `await (~dur)`, `advance`, `run`, or `SimClock.step` / `frame`.
+- Spork sugar: `s = yield child` (gen) / `s = await child` with `@shred` (async) returns the `Shred` like `spork`; `Dur`/`~d` still wait. Explicit `spork` and unary `+` remain. Plain `await coro()` stays inline.
 - Never use `time.sleep` / `asyncio.sleep` for timed waits inside shreds.
 - **Shared values/events:** `Shared(clock)` / `clock.shared()` — typed latest-wins `set`/`get`/`wait`/`changed` and `emit`/`once` stamped at `now`. Cross-domain (audio/MIDI/sim/lab). **Not** a PySim/SimPy capacity `Store`/`Resource`. `yield from bus.wait(key)` / `await bus.once(topic)`; cancel unregisters waiters.
 - **Shared patching:** `>>` flow; `x @ clock_or_engine` / `x.on(...)` bind → `Bound`; `x.to(y)` one-hop handoff; `x.send(y, z)` fan-out (≥1 target). `Flow` / `Node` / `Bound` / `is_bind_target` / `as_bind_target` in `torq.ops` (re-exported). Bind targets: `Clock` / `SimClock` / `NativeClock` / `AudioEngine` / `LabEngine`. Style: bind first, then route; parenthesize mixes `(x @ c) >> y`. Keep `with` / `while` / `yield ~d` / `await (~d)` / unary `+`.
