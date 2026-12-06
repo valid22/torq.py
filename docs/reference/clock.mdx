@@ -15,6 +15,7 @@ from torq import Clock, Time, ms, spork
 | `.now` | Current `Time` |
 | `.samp` / `.second` / `.ms` / `.minute` | Rate-aware units |
 | `.spork(gen_or_async)` | Start a shred (creation order = tie-break); returns `Shred` |
+| `yield` / `await` sporkable | Inside a live shred: same as `.spork`; expression result is the `Shred` (see [Shreds](/reference/shreds)) |
 | `.run()` / `.run(until=Time)` | Drain shreds |
 | `.advance(dur)` | Move `now` forward, run due shreds |
 | `.next_wake` | Next scheduled wake or `None` |

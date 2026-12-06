@@ -5,8 +5,9 @@ Honest Python limits:
   Generators: ``yield ~d`` or ``yield from wait(d)``.
   Async: ``await (~d)`` on Torque's logical runner (not asyncio).
 - You cannot add ``__pos__`` to every function. ``@shred`` is optional sugar
-  so ``+name`` / ``+name(...)`` spork. ``spork(name)`` works with no decorator
-  for generators and async functions.
+  so ``+name`` / ``+name(...)`` spork, and so ``await name`` / ``await name(...)``
+  is spork sugar in async shreds. ``spork(name)`` and ``yield name`` (generators)
+  work with no decorator for generators and async functions.
 """
 
 import functools
@@ -51,7 +52,8 @@ class ShredCall:
     """Bound ``@shred`` call. ``+call`` or ``spork(call)`` starts it on the current clock.
 
     ``__torq_fn__`` holds the live generator or coroutine so ``Clock.spork``
-    unwraps the same way as a bare ``@shred`` wrapper.
+    unwraps the same way as a bare ``@shred`` wrapper. Also awaitable: inside
+    an async shred, ``s = await call`` is spork sugar (returns the ``Shred``).
     """
 
     __slots__ = ("__torq_fn__",)
@@ -62,6 +64,11 @@ class ShredCall:
     def __pos__(self):
         return current_clock().spork(self)
 
+    def __await__(self):
+        # Yield self so the logical runner can ``spork`` and ``send`` the Shred.
+        shred = yield self
+        return shred
+
     def __repr__(self):
         handle = self.__torq_fn__
         return f"<shred-call {handle!r}>"
@@ -71,7 +78,8 @@ class ShredFn:
     """Callable wrapper from ``@shred``. ``+wrapper`` sporks on the current clock.
 
     Calling returns a :class:`ShredCall` so ``+metro(1, "a")`` and
-    ``spork(metro(1, "a"))`` both work.
+    ``spork(metro(1, "a"))`` both work. Also awaitable: ``s = await metro`` /
+    ``s = await metro(...)`` inside an async shred is spork sugar.
     """
 
     def __init__(self, fn):
@@ -85,16 +93,21 @@ class ShredFn:
     def __pos__(self):
         return current_clock().spork(self.fn)
 
+    def __await__(self):
+        shred = yield self
+        return shred
+
     def __repr__(self):
         return f"<shred {self.fn.__name__}>"
 
 
 def shred(fn):
-    """Optional sugar for unary ``+``.
+    """Optional sugar for unary ``+`` and async ``await`` spork.
 
-    Does not enable async. Async shreds are plain ``async def`` + ``await (~d)``
-    and ``spork(fn)``. Use ``@shred`` only when you want ``+fn`` / ``+fn(...)``
-    to spork.
+    Async shreds are plain ``async def`` + ``await (~d)`` and ``spork(fn)``.
+    Use ``@shred`` when you want ``+fn`` / ``+fn(...)`` or ``await fn`` /
+    ``await fn(...)`` to spork. Generator shreds can ``yield fn`` / ``yield fn(...)``
+    without ``@shred`` (same accept rules as ``spork``).
     """
     return ShredFn(fn)
 

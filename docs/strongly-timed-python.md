@@ -34,7 +34,7 @@ Illegal mixes raise `TypeError` and name the operation. That includes `time + ti
 
 `Clock.now` is a `Time`. It starts at zero. It is not the wall clock. The scheduler never calls `time.sleep` and never reads `time.time`. The program moves `now` by yielding a `Dur` from a shred, or by calling `Clock.advance`.
 
-A shred is a generator. `Clock.spork` starts it and assigns a creation index, increasing by one for each call. The shred runs until it yields a `Dur` or returns. The yield schedules its next wake at `now + dur`.
+A shred is a generator. `Clock.spork` starts it and assigns a creation index, increasing by one for each call. The shred runs until it yields a `Dur` or returns. The yield schedules its next wake at `now + dur`. Yielding a sporkable (generator, gen fn, coroutine, async fn, or `@shred` wrapper) is sugar for `spork(...)` and the yield expression receives the new `Shred` — no time advance. `yield ~d` / `yield Dur` still wait.
 
 The waiting shred with the earliest wake time runs next. When two shreds wake at the same time, the smaller creation index runs first. That tie-break is stable for the life of the clock — if junnu was sporked before Laddu, junnu runs first at a shared wake. A shred that yields a zero duration is placed after the other shreds already waiting at this `now`, so it does not cut in front of them.
 
@@ -156,9 +156,11 @@ clock.run()
 | --- | --- | --- |
 | `yield ~d` | wait duration `d` (generators) | `~d` returns a `Wait` (a `Dur` subclass). `__invert__` cannot inject a `yield` into the caller. |
 | `await (~d)` | wait duration `d` (async shreds) | Same `Wait`; torq.py’s runner schedules the wake. Not asyncio. |
+| `s = yield child` | spork sugar (generators) | Same accept rules as `spork`; yield result is the `Shred`. |
+| `s = await child` / `await child(...)` | spork sugar (async, `@shred`) | `ShredFn` / `ShredCall` are awaitable; result is the `Shred`. Plain `await coro()` stays inline. |
 | `t ^ d` | `t + d` → `Time` | Shortcut for a wake time. |
 | `p["x-x-"]` / `Pat("x-x-", step=...)` | step pattern | `x` (or any non-rest) is a hit; `-` / `.` / `_` rest. Iterate `(hit, step)` or `yield from pat.play()`. |
-| `+name` / `+name(...)` after `@shred` | spork on the current clock | You cannot add `__pos__` to every function. `@shred` is **optional sugar only for unary `+`**. It is not required for async or for `spork(name)`. |
+| `+name` / `+name(...)` after `@shred` | spork on the current clock | You cannot add `__pos__` to every function. `@shred` enables unary `+` and async `await` spork sugar. Not required for `spork(name)` or gen `yield name`. |
 
 ### Helpers
 
@@ -166,7 +168,7 @@ clock.run()
 - `until(t)` — wait until logical time `t` (`yield from until(t)`). Past times yield a zero duration.
 - `@every(dur)` — wraps the body in `while True`, then waits `dur` (works for plain, generator, and async functions).
 - `@at(time)` — wait until `time`, run once.
-- `@shred` — optional; enables `+fn` / `+fn(...)` to spork. Calling `fn(...)` returns a sporkable (`ShredCall`); `spork(fn(...))` works too. `spork(fn)` works with or without `@shred`.
+- `@shred` — optional; enables `+fn` / `+fn(...)` and async `await fn` / `await fn(...)` to spork. Calling `fn(...)` returns a sporkable (`ShredCall`); `spork(fn(...))` and gen `yield fn` work too. `spork(fn)` works with or without `@shred`.
 
 ```python
 def one_shot():

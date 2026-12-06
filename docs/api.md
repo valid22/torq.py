@@ -48,6 +48,7 @@ Legal arithmetic: `time±dur`, `time−time→dur`, `dur±dur`, `dur*number`, `d
 | `.now` | Current `Time` |
 | `.samp` / `.second` / `.ms` / `.minute` | Rate-aware units |
 | `.spork(gen_or_async)` | Start a shred (creation order = tie-break); returns `Shred` |
+| `yield` / `await` sporkable | Inside a live shred: same accept rules as `.spork`; expression result is the `Shred` (no time advance). `Dur` / `Wait` / `~d` still wait |
 | `.run()` / `.run(until=Time)` | Drain shreds |
 | `.advance(dur)` | Move `now` forward, run due shreds |
 | `.next_wake` | Next scheduled wake or `None` |
@@ -103,7 +104,7 @@ Fail-fast machine-local group. Spork with `group.spork(...)`.
 | `g.join()` | `yield from` / `await` — wait for all children; first failure cancels siblings and re-raises |
 | `g.on_step` / `g.on_render` | SimClock-only hooks owned by the group; `off_*` on exit |
 
-Illegal yield / non-`Dur` await raise `TypeError` from the scheduler without setting `.failed`. **`Join`**: parks the caller on the logical clock until the target shred finishes; re-raises `target.exception` if it failed; cancelled targets count as done without raising. Same-clock only; cannot join self. No wall-clock wait from outside a shred.
+Illegal yield / non-`Dur` await raise `TypeError` from the scheduler without setting `.failed`. **Spork sugar:** `s = yield child` (gen/async fn, generator, coroutine, or `@shred` wrapper) and `s = await child` / `await child(...)` (awaitable `@shred` wrappers) return the new `Shred` like `spork`; plain `await inner()` on a bare coroutine still runs inline in the same shred. Explicit `spork` and unary `+` remain. **`Join`**: parks the caller on the logical clock until the target shred finishes; re-raises `target.exception` if it failed; cancelled targets count as done without raising. Same-clock only; cannot join self. No wall-clock wait from outside a shred.
 
 ### `SimClock` (fixed-timestep)
 
@@ -144,9 +145,9 @@ At each fixed boundary: shreds at that `now` (creation order), then update hooks
 | `~dur` | Wait token (`Wait`); async: `await (~dur)` |
 | `time ^ dur` | Time offset sugar |
 | `Pat`, `p["x-x-"]` | Pattern helpers |
-| `@shred` / `ShredFn` / `ShredCall` | Enables unary `+` / `+fn(...)` spork for decorated callables — not required for async |
+| `@shred` / `ShredFn` / `ShredCall` | Enables unary `+` / `+fn(...)` and async `await fn` spork sugar — not required for `spork(fn)` or gen `yield fn` |
 
-Shreds may be generators (`yield dur` or `yield ~dur`) or `async def` driven by torq.py (not `asyncio.run`).
+Shreds may be generators (`yield dur` or `yield ~dur`) or `async def` driven by torq.py (not `asyncio.run`). Inside a shred, `yield <sporkable>` / `await <sporkable>` launches like `spork` and returns the `Shred`.
 
 ### Shared patching operators (`torq.ops` / re-exported)
 

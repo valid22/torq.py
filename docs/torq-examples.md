@@ -68,6 +68,29 @@ clock.run()
 # ("junnu", 0), ("Laddu", 0), ("junnu", 1s), ("Laddu", 1s)
 ```
 
+## Spork sugar (`yield` / `await`)
+
+Same accept rules as `spork`. The expression returns the `Shred` handle. Explicit `spork` stays available.
+
+```python
+clock = Clock()
+log = []
+
+def laddu():
+    log.append(("Laddu", clock.now))
+    yield 100 * ms
+
+def junnu():
+    s = yield laddu          # sugar for spork(laddu)
+    yield from s.join()
+    log.append(("junnu", clock.now))
+
+clock.spork(junnu())
+clock.run()
+```
+
+Async form uses `@shred` so the child is awaitable (`await child` / `await child(...)`). Plain `await inner()` on a bare coroutine still runs inline in the same shred.
+
 Async form:
 
 ```python

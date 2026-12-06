@@ -24,6 +24,21 @@ def _unwrap(obj):
     return obj if inner is None else inner
 
 
+def _is_sporkable(obj):
+    """True for values ``Clock.spork`` accepts (including ``@shred`` wrappers).
+
+    Used by ``yield`` / ``await`` spork sugar. ``Dur`` / ``Wait`` / join /
+    shared-wait tokens are never sporkable — they keep wait semantics.
+    """
+    if getattr(obj, "__torq_fn__", None) is not None:
+        return True
+    if inspect.iscoroutinefunction(obj) or inspect.iscoroutine(obj):
+        return True
+    if inspect.isgeneratorfunction(obj) or inspect.isgenerator(obj):
+        return True
+    return False
+
+
 def _as_generator(obj):
     obj = _unwrap(obj)
     if inspect.isgenerator(obj):
@@ -361,6 +376,11 @@ class Clock:
 
         Accepts a generator, generator function, coroutine, or async function.
         No decorator is required for async; ``@shred`` is only for unary ``+``.
+
+        Inside a live shred, ``yield obj`` / ``await obj`` (when ``obj`` is
+        awaitable spork sugar such as a ``@shred`` wrapper) is the same as
+        ``spork(obj)`` and yields/returns the ``Shred`` handle. Waiting on
+        ``Dur`` / ``Wait`` / ``~d`` is unchanged.
         """
         obj = _unwrap(obj)
         if inspect.iscoroutinefunction(obj):
@@ -368,6 +388,14 @@ class Clock:
         if inspect.iscoroutine(obj):
             return self._spork_async(obj)
         return self._spork_gen(_as_generator(obj))
+
+    def _spork_sugar(self, value):
+        """If ``value`` is sporkable, spork it and return the ``Shred``; else ``None``."""
+        if isinstance(value, (Dur, Join, SharedWait)):
+            return None
+        if not _is_sporkable(value):
+            return None
+        return self.spork(value)
 
     def _spork_gen(self, gen):
         shred = Shred(self._next_index, kind="gen", handle=gen, clock=self)
@@ -528,26 +556,33 @@ class Clock:
                 self._resume_async(shred)
                 return
             shred.inbox.put("resume" if shred.mode == "advance" else "run")
-            kind, sender, payload = self._out.get()
-            if sender is not shred:
-                raise RuntimeError("torq scheduler desynchronized")
-            if kind == "error":
-                shred._fail(payload)
-                self._forget_live(shred)
-                self._wake_joiners(shred)
-                raise payload
-            if kind == "done":
-                shred.mode = "done"
-                self._forget_live(shred)
-                self._wake_joiners(shred)
-                return
-            if kind == "advanced":
-                return
-            if kind == "yielded":
-                shred.mode = "yield"
-                self._accept_yield(shred, payload)
-                return
-            raise RuntimeError(f"torq scheduler saw {kind!r}")
+            while True:
+                kind, sender, payload = self._out.get()
+                if sender is not shred:
+                    raise RuntimeError("torq scheduler desynchronized")
+                if kind == "error":
+                    shred._fail(payload)
+                    self._forget_live(shred)
+                    self._wake_joiners(shred)
+                    raise payload
+                if kind == "done":
+                    shred.mode = "done"
+                    self._forget_live(shred)
+                    self._wake_joiners(shred)
+                    return
+                if kind == "advanced":
+                    return
+                if kind == "yielded":
+                    shred.mode = "yield"
+                    child = self._spork_sugar(payload)
+                    if child is not None:
+                        # Same as ``s = spork(...)``: no time advance; send the
+                        # Shred handle back into ``s = yield <sporkable>``.
+                        shred.inbox.put(("send", child))
+                        continue
+                    self._accept_yield(shred, payload)
+                    return
+                raise RuntimeError(f"torq scheduler saw {kind!r}")
         finally:
             self._resuming = None
 
@@ -556,39 +591,50 @@ class Clock:
 
         Driven by this clock only — never ``asyncio.run`` or the event loop.
         Body exceptions are recorded on the shred, then re-raised (fail-fast).
+        ``await <sporkable>`` (e.g. a ``@shred`` wrapper) is spork sugar and
+        resumes with the ``Shred`` handle — nested ``await inner_coro()`` still
+        composes inline and is not re-interpreted as spork.
         """
         if shred.mode == "cancelled":
             return
         self._tls.shred = shred
         try:
-            try:
-                value = shred.coro.send(None)
-            except StopIteration:
-                shred.mode = "done"
-                self._forget_live(shred)
-                self._wake_joiners(shred)
+            send_val = None
+            while True:
+                try:
+                    value = shred.coro.send(send_val)
+                except StopIteration:
+                    shred.mode = "done"
+                    self._forget_live(shred)
+                    self._wake_joiners(shred)
+                    return
+                except BaseException as exc:
+                    shred._fail(exc)
+                    self._forget_live(shred)
+                    self._wake_joiners(shred)
+                    raise
+                if isinstance(value, Join):
+                    self._park_join(shred, value)
+                    shred.mode = "join"
+                    return
+                if isinstance(value, SharedWait):
+                    self._park_shared(shred, value)
+                    shred.mode = "shared"
+                    return
+                child = self._spork_sugar(value)
+                if child is not None:
+                    send_val = child
+                    continue
+                if not isinstance(value, Dur):
+                    raise TypeError(
+                        "async shreds may only await (~dur), shred.join(), "
+                        "Shared wait/once/changed, or a sporkable "
+                        "(@shred wrapper); "
+                        f"got {type(value).__name__}"
+                    )
+                self._accept_yield(shred, value)
+                shred.mode = "async"
                 return
-            except BaseException as exc:
-                shred._fail(exc)
-                self._forget_live(shred)
-                self._wake_joiners(shred)
-                raise
-            if isinstance(value, Join):
-                self._park_join(shred, value)
-                shred.mode = "join"
-                return
-            if isinstance(value, SharedWait):
-                self._park_shared(shred, value)
-                shred.mode = "shared"
-                return
-            if not isinstance(value, Dur):
-                raise TypeError(
-                    "async shreds may only await (~dur), shred.join(), "
-                    "or Shared wait/once/changed; "
-                    f"got {type(value).__name__}"
-                )
-            self._accept_yield(shred, value)
-            shred.mode = "async"
         finally:
             self._tls.shred = None
 
@@ -602,7 +648,10 @@ class Clock:
             shred.mode = "shared"
             return
         if not isinstance(value, Dur):
-            raise TypeError("cannot yield a non-dur")
+            raise TypeError(
+                "cannot yield a non-dur (yield Dur/~d to wait, or a "
+                "generator/coroutine/@shred sporkable to spork)"
+            )
         if value.seconds < 0:
             raise TypeError("cannot advance by a negative duration")
         if value.seconds == 0:
@@ -686,11 +735,17 @@ class Clock:
                 if cmd == "cancel":
                     # Quiet exit: unspork is never mid-``_resume`` for this shred.
                     return
-                if cmd != "run":
-                    self._out.put(("error", shred, RuntimeError(f"unexpected command {cmd!r}")))
+                if cmd == "run":
+                    send_val = None
+                elif isinstance(cmd, tuple) and len(cmd) == 2 and cmd[0] == "send":
+                    send_val = cmd[1]
+                else:
+                    self._out.put(
+                        ("error", shred, RuntimeError(f"unexpected command {cmd!r}"))
+                    )
                     return
                 try:
-                    value = next(shred.gen)
+                    value = shred.gen.send(send_val)
                 except StopIteration:
                     self._out.put(("done", shred, None))
                     return

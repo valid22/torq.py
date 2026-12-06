@@ -21,7 +21,8 @@ from torq import (
 | `~dur` | Wait token (`Wait`); async: `await (~dur)` |
 | `time ^ dur` | Time offset sugar |
 | `Pat`, `p["x-x-"]` | Pattern helpers |
-| `@shred` / `ShredFn` / `ShredCall` | Enables unary `+` / `+fn(...)` spork — **not** required for async |
+| `@shred` / `ShredFn` / `ShredCall` | Enables unary `+` / `+fn(...)` and async `await fn` / `await fn(...)` spork sugar — **not** required for `spork(fn)` or gen `yield fn` |
+| `yield <sporkable>` / `await <sporkable>` | Spork sugar inside a live shred; returns the `Shred` (see [Shreds](./shreds)) |
 
 Shreds may be generators (`yield dur` or `yield ~dur`) or `async def` driven by torq.py (not `asyncio.run`). Prefer keeping `while` / `yield` available; shortcuts are additions, not replacements.
 
@@ -44,9 +45,9 @@ clock.spork(play())
 clock.run()
 ```
 
-## Optional unary `+`
+## Optional unary `+` and await spork
 
-`@shred` is **only** for unary `+`. It is not required for async or for `spork(fn)`.
+`@shred` enables unary `+` and async `await` spork sugar. It is not required for `spork(fn)` or for generator `yield fn`.
 
 ```python
 from torq import Clock, second, now, shred
