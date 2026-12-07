@@ -333,10 +333,11 @@ Issues and PRs welcome at [github.com/valid22/torq.py](https://github.com/valid2
 
 ```bash
 pip install -e ".[dev]"
-python3 -m unittest discover -s torq/tests
+python3 -m pytest torq/tests
+# or: python3 -m unittest discover -s torq/tests
 ```
 
-Optional native extensions (used by audio + some tests): `TORQ_NATIVE=1 pip install -e '.[native]'` (or the `torq/native/build_*.sh` helpers).
+Optional native extensions (used by audio + some tests): `TORQ_NATIVE=1 pip install -e '.[native,midi]'` (or the `torq/native/build_*.sh` helpers). CI builds native and runs the full pytest suite, including Mintlify/docs example fences.
 
 ## License
 

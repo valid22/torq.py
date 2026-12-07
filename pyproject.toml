@@ -77,6 +77,11 @@ torq = [
   "native/stk/rawwaves/*.raw",
 ]
 
+[tool.pytest.ini_options]
+testpaths = ["torq/tests"]
+python_files = ["test_*.py"]
+addopts = "-q"
+
 # cibuildwheel defaults (workflow may override; see .github/workflows/publish.yml).
 [tool.cibuildwheel]
 build = "cp310-* cp311-* cp312-* cp313-*"
