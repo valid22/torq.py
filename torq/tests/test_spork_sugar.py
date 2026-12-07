@@ -71,6 +71,34 @@ class YieldSporkSugarTest(unittest.TestCase):
         clock.run()
         self.assertEqual(log, ["g", "a", "p"])
 
+    def test_yield_child_with_parameters(self):
+        """Docs form: ``s = yield child(period, name)``."""
+        clock = Clock()
+        log = []
+
+        def laddu(period, name):
+            log.append((name, clock.now))
+            yield period
+            log.append((name + "-done", clock.now))
+
+        def junnu():
+            s = yield laddu(100 * ms, "Laddu")
+            self.assertIsInstance(s, Shred)
+            self.assertEqual(s.kind, "gen")
+            yield from s.join()
+            log.append(("junnu", clock.now))
+
+        clock.spork(junnu())
+        clock.run()
+        self.assertEqual(
+            log,
+            [
+                ("Laddu", _zero()),
+                ("Laddu-done", _zero() + 100 * ms),
+                ("junnu", _zero() + 100 * ms),
+            ],
+        )
+
     def test_yield_shred_wrapper_matches_explicit_spork(self):
         clock = Clock()
         log = []
@@ -179,6 +207,7 @@ class AwaitSporkSugarTest(unittest.TestCase):
         )
 
     def test_await_shred_call_with_args(self):
+        """Docs form: ``s = await blink(50 * ms)`` / ``await voice("Laddu")``."""
         clock = Clock()
         log = []
 
@@ -187,16 +216,27 @@ class AwaitSporkSugarTest(unittest.TestCase):
             log.append(name)
             await (~(50 * ms))
 
+        @shred
+        async def blink(period):
+            log.append(("blink", now()))
+            await (~period)
+
         async def parent():
             s = await voice("Laddu")
             self.assertIsInstance(s, Shred)
             await s.join()
+            b = await blink(50 * ms)
+            self.assertIsInstance(b, Shred)
+            await b.join()
             log.append("done")
 
         with clock:
             spork(parent)
         clock.run()
-        self.assertEqual(log, ["Laddu", "done"])
+        self.assertEqual(
+            log,
+            ["Laddu", ("blink", _zero() + 50 * ms), "done"],
+        )
 
     def test_nested_await_coro_still_inline_not_spork(self):
         """Plain ``await inner()`` composes in one shred — not spork sugar."""

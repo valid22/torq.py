@@ -70,18 +70,20 @@ clock.run()
 
 ## Spork sugar (`yield` / `await`)
 
-Same accept rules as `spork`. The expression returns the `Shred` handle. Explicit `spork` stays available.
+Same accept rules as `spork`. The expression returns the `Shred` handle. Explicit `spork` stays available. Prefer showing **parameterized** children — zero-arg forms still work.
+
+### Generator: `yield child(period, name)`
 
 ```python
 clock = Clock()
 log = []
 
-def laddu():
-    log.append(("Laddu", clock.now))
-    yield 100 * ms
+def laddu(period, name):
+    log.append((name, clock.now))
+    yield period
 
 def junnu():
-    s = yield laddu          # sugar for spork(laddu)
+    s = yield laddu(100 * ms, "Laddu")   # sugar for spork(laddu(100 * ms, "Laddu"))
     yield from s.join()
     log.append(("junnu", clock.now))
 
@@ -89,9 +91,30 @@ clock.spork(junnu())
 clock.run()
 ```
 
+### Async: `await child(...)` via `@shred`
+
 Async form uses `@shred` so the child is awaitable (`await child` / `await child(...)`). Plain `await inner()` on a bare coroutine still runs inline in the same shred.
 
-Async form:
+```python
+clock = Clock()
+log = []
+
+@shred
+async def blink(period):
+    log.append(("blink", now()))
+    await (~period)
+
+async def host():
+    s = await blink(50 * ms)             # parameterized await spork sugar
+    await s.join()
+    log.append(("host", now()))
+
+with clock:
+    spork(host)
+clock.run()
+```
+
+Explicit `spork` with args stays available too:
 
 ```python
 async def voice(name):

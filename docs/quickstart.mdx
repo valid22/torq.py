@@ -43,6 +43,39 @@ with clock:
 clock.run()
 ```
 
+## Spork sugar with parameters
+
+Inside a live shred, `yield child(...)` and `await child(...)` (async needs `@shred`) launch siblings like `spork` and return the `Shred` handle — including when the child takes arguments.
+
+```python
+from torq import Clock, ms, now, shred, spork
+
+clock = Clock()
+log = []
+
+def laddu(period, name):
+    log.append((name, now()))
+    yield period
+
+def junnu():
+    s = yield laddu(100 * ms, "Laddu")
+    yield from s.join()
+
+@shred
+async def blink(period):
+    log.append(("blink", now()))
+    await (~period)
+
+async def host():
+    s = await blink(50 * ms)
+    await s.join()
+
+with clock:
+    spork(junnu)
+    spork(host)
+clock.run()
+```
+
 ## Audio on the same clock
 
 Laddu’s polite meow (needs `_audio` from a wheel or `torqpy[native]`):
