@@ -47,10 +47,10 @@ clock.run()
 
 ## Optional unary `+` and await spork
 
-`@shred` enables unary `+` and async `await` spork sugar. It is not required for `spork(fn)` or for generator `yield fn`.
+`@shred` enables unary `+` and async `await` spork sugar. It is not required for `spork(fn)` or for generator `yield fn` / `yield fn(...)`.
 
 ```python
-from torq import Clock, second, now, shred
+from torq import Clock, second, ms, now, shred, spork
 
 clock = Clock()
 hits = []
@@ -61,7 +61,17 @@ def metro(period, name):
     yield ~(period * second)
     hits.append((name, now()))
 
+@shred
+async def blink(period):
+    hits.append(("blink", now()))
+    await (~period)
+
+async def host():
+    s = await blink(50 * ms)   # parameterized await spork sugar
+    await s.join()
+
 with clock:
-    +metro(1, "a")   # same as spork(metro(1, "a"))
+    +metro(1, "a")             # same as spork(metro(1, "a"))
+    spork(host)
 clock.run()
 ```
