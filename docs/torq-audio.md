@@ -238,19 +238,25 @@ write_wav("room.wav", buf, engine.sample_rate)
 Junnu prefers a shorter JC room when Laddu’s pluck needs less wash:
 
 ```python
+from torq.audio import AudioEngine
+
 engine = AudioEngine(48_000, channels=2)
 pluck = engine.Plucked(220)
 room = engine.JCRev(t60=0.9, mix=0.4)
 pluck >> room >> engine.Gain(0.3) >> engine.dac
+buf = engine.render(4800)
 ```
 
 Laddu’s bottle gets a smaller PRC room when the hallway should stay bright:
 
 ```python
+from torq.audio import AudioEngine
+
 engine = AudioEngine(48_000, channels=2)
 bottle = engine.BlowBotl(196)
 room = engine.PRCRev(t60=0.7, mix=0.3)
 bottle >> room >> engine.Gain(0.28) >> engine.dac
+buf = engine.render(4800)
 ```
 
 **Hard real-time** (PREEMPT_RT / dedicated audio thread priority) is a later profile. Today’s contract still holds: the native fill/play path does **not** call into Python; musical time advances only via shred wakes / `until`. Live PortAudio writes are device I/O waits, not musical sleeps.
@@ -342,14 +348,17 @@ write_wav("stereo-beep.wav", buf, engine.sample_rate)
 ## Live output (PortAudio)
 
 ```python
+# torq-example-skip: live PortAudio sketch (ellipsis; needs an output device)
+from torq import Clock, Time, ms, spork
 from torq.audio import AudioEngine, has_output_device
 
 if not has_output_device():
     raise SystemExit("no audio device — use offline render_while / write_wav")
 
 engine = AudioEngine(48_000, channels=2)
-# ... graph + shreds ...
-engine.play_while(clock, until=...)
+clock = Clock(sample_rate=48_000)
+# build graph + spork shreds, then:
+# engine.play_while(clock, until=Time(0) + 500 * ms)
 ```
 
 **Limitation:** Headless hosts often have no PortAudio device — offline mono/stereo still works. Check `has_output_device()` before `start` / `play` / `play_while`.

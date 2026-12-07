@@ -6,14 +6,20 @@ from pathlib import Path
 
 import numpy as np
 
-from torq import Clock, Time, ms, second
-from torq.audio import AudioEngine, write_wav
+from torq import Clock, Time, ms, second, spork
+
+try:
+    from torq.audio import AudioEngine, write_wav
+except ImportError:  # pragma: no cover - optional native extension
+    AudioEngine = None
+    write_wav = None
 
 
 def _zero():
     return Time(0)
 
 
+@unittest.skipIf(AudioEngine is None, "torq._audio not built")
 class AudioRenderTest(unittest.TestCase):
     def test_sine_beep_deterministic(self):
         def once():
@@ -582,3 +588,77 @@ class AudioRenderTest(unittest.TestCase):
                 osc4 >> engine4.Gain(0.5) >> engine4.dac
                 plain = engine4.render(2400)
                 np.testing.assert_allclose(dry_buf, plain, atol=1e-5)
+
+    def test_quickstart_laddu_meow_exact(self):
+        """Exact docs/quickstart “audio on the same clock” snippet — non-silent WAV."""
+        engine = AudioEngine(48_000)
+        osc = engine.SinOsc(440)
+        env = engine.ADSR(0.01, 0.1, 0.3, 0.2)
+        osc >> env >> engine.Gain(0.35) >> engine.dac
+
+        clock = Clock(sample_rate=48_000)
+
+        def laddu_meow():
+            env.keyOn()
+            yield 300 * ms
+            env.keyOff()
+            yield 300 * ms
+
+        with clock:
+            spork(laddu_meow)
+        buf = engine.render_while(clock, until=Time(0) + 600 * ms)
+        self.assertEqual(buf.shape, (28_800,))
+        peak = float(np.max(np.abs(buf)))
+        self.assertGreater(peak, 0.1)
+        self.assertLess(float(abs(buf[0])), 0.02)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "beep.wav"
+            write_wav(path, buf, engine.sample_rate)
+            self.assertGreater(path.stat().st_size, 44)
+
+    def test_laddu_meow_yield_and_await_sugar(self):
+        """Meow via yield/await spork sugar (including parameterized children)."""
+
+        def render_with(spawn):
+            engine = AudioEngine(48_000)
+            osc = engine.SinOsc(440)
+            env = engine.ADSR(0.01, 0.1, 0.3, 0.2)
+            osc >> env >> engine.Gain(0.35) >> engine.dac
+            clock = Clock(sample_rate=48_000)
+            spawn(engine, env, clock)
+            buf = engine.render_while(clock, until=Time(0) + 600 * ms)
+            return float(np.max(np.abs(buf)))
+
+        def via_yield_params(_engine, env, clock):
+            def meow(hold, release):
+                env.keyOn()
+                yield hold
+                env.keyOff()
+                yield release
+
+            def host():
+                s = yield meow(300 * ms, 300 * ms)
+                yield from s.join()
+
+            clock.spork(host())
+
+        def via_await_params(_engine, env, clock):
+            from torq import shred
+
+            @shred
+            async def meow(hold, release):
+                env.keyOn()
+                await (~hold)
+                env.keyOff()
+                await (~release)
+
+            async def host():
+                s = await meow(300 * ms, 300 * ms)
+                await s.join()
+
+            with clock:
+                spork(host)
+
+        self.assertGreater(render_with(via_yield_params), 0.1)
+        self.assertGreater(render_with(via_await_params), 0.1)
