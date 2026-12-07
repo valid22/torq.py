@@ -21,7 +21,7 @@ On platforms with a matching binary wheel (manylinux, macOS, Windows release bui
 git clone https://github.com/valid22/torq.py.git
 cd torq.py
 pip install -e ".[dev]"
-python3 -m unittest discover -s torq/tests
+python3 -m pytest torq/tests
 ```
 
 ## Optional native extensions
