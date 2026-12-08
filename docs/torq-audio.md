@@ -250,6 +250,7 @@ engine = AudioEngine(48_000, channels=2)
 pluck = engine.Plucked(220)
 room = engine.JCRev(t60=0.9, mix=0.4)
 pluck >> room >> engine.Gain(0.3) >> engine.dac
+pluck.noteOn(0.7)
 buf = engine.render(4800)
 ```
 
@@ -262,6 +263,7 @@ engine = AudioEngine(48_000, channels=2)
 bottle = engine.BlowBotl(196)
 room = engine.PRCRev(t60=0.7, mix=0.3)
 bottle >> room >> engine.Gain(0.28) >> engine.dac
+bottle.noteOn(0.6)
 buf = engine.render(4800)
 ```
 
