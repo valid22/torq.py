@@ -41,19 +41,19 @@ XFAIL_EXAMPLES: dict[str, str] = {
     "docs/strongly-timed-python.md::3": "core: fence assumes prior `hits` binding",
     "docs/strongly-timed-python.md::4": "core: fence assumes prior `clock`/`log`/`now`",
     "docs/strongly-timed-python.md::5": "core: narrative fragment (yield outside function)",
-    "docs/torq-examples.md::11": "core: continuation assumes prior `junnu_metro`",
     "docs/reference/types.mdx::1": "core: Dur(str) is not supported",
     "docs/reference/cues.mdx::1": "midi: lane fragment assumes prior `cues`/`midi`",
     # --- sim ---
-    "docs/torq-examples.md::5": "sim: continuation assumes prior `clock`",
+    "docs/torq-examples.md::6": "sim: continuation assumes prior `clock`",
+    "docs/torq-examples.md::12": "sim: continuation assumes prior `junnu_metro`",
     # --- midi ---
     "docs/torq-cues.md::4": "midi: continuation assumes prior schedule/`has_mido`",
     "docs/torq-cues.md::5": "midi: stub assert fragment assumes prior schedule run",
     "docs/torq-cues.md::6": "midi: continuation assumes prior schedule",
     "docs/torq-cues.md::7": "midi: continuation assumes prior schedule",
     "docs/torq-cues.md::8": "midi: continuation assumes prior schedule",
-    "docs/torq-examples.md::12": "midi: continuation missing Clock in accumulated imports",
-    "docs/torq-examples.md::13": "midi: my_port live backend placeholder not defined",
+    "docs/torq-examples.md::13": "midi: continuation missing Clock in accumulated imports",
+    "docs/torq-examples.md::14": "midi: my_port live backend placeholder not defined",
     # --- lab ---
     "docs/torq-lab.md::3": "lab: continuation assumes prior `proto`",
     "docs/torq-lab.md::4": "lab: continuation assumes prior `clock`",
