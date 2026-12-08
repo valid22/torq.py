@@ -18,7 +18,7 @@ DOCS_ROOT = REPO_ROOT / "docs"
 _FENCE_RE = re.compile(r"```(?:python|py)\n(.*?)```", re.DOTALL | re.IGNORECASE)
 _SKIP_RE = re.compile(r"^\s*#\s*torq-example-skip\b(.*)$", re.IGNORECASE)
 _DOMAIN_HINTS = (
-    ("audio", ("torq.audio", "AudioEngine", "write_wav", "has_output_device")),
+    ("audio", ("torq.audio", "AudioEngine", "write_wav", "play_buf", "has_output_device")),
     ("midi", ("torq.cues", "CueClock", "MidiSink", "mido")),
     ("sim", ("SimClock", "torq.sim")),
     ("lab", ("torq.lab", "LabEngine", "Protocol", "Session")),

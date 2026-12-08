@@ -286,7 +286,7 @@ See [torq-cues.md](./torq-cues.md).
 ## `torq.audio` — graph
 
 ```python
-from torq.audio import AudioEngine, write_wav, has_output_device
+from torq.audio import AudioEngine, play_buf, write_wav, has_output_device
 ```
 
 Requires built `torq._audio` (PyPI binary wheel, or `TORQ_NATIVE=1 pip install 'torqpy[native]'`).
@@ -302,7 +302,8 @@ Requires built `torq._audio` (PyPI binary wheel, or `TORQ_NATIVE=1 pip install '
 | `.render(n)` / `.render_dur(dur)` | Offline buffers — mono `(N,)` or stereo `(N, 2)` |
 | `.render_while(clock, until=Time)` | Interleave shreds + offline render |
 | `.play_while(clock, until=Time)` | Same with PortAudio stream |
-| `.start()` / `.stop()` / `.play(n)` | Live device I/O |
+| `.start()` / `.stop()` / `.play(n)` | Live device I/O (render `n` from the graph) |
+| `.play_buf(samples)` | Play an already-rendered float buffer |
 | `.has_output_device()` | Default output present? |
 
 ### UGen conventions
@@ -322,7 +323,8 @@ Sources (oscs, Noise, STK instruments) do not accept audio inputs. STK effects (
 
 | Function | Meaning |
 | --- | --- |
-| `write_wav(path, samples, sample_rate=48000)` | Mono or stereo float → 16-bit PCM WAV |
+| `play_buf(samples, sample_rate=48000)` | Play mono/stereo float buffer via PortAudio (blocking) |
+| `write_wav(path, samples, sample_rate=48000)` | Mono or stereo float → 16-bit PCM WAV (stdlib; numpy optional) |
 | `has_output_device()` | Process-wide PortAudio default output check |
 
 ---

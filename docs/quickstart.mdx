@@ -78,11 +78,11 @@ clock.run()
 
 ## Audio on the same clock
 
-Laddu’s polite meow (needs `_audio` from a wheel or `torqpy[native]`):
+Laddu’s polite meow (needs `_audio` from a wheel or `torqpy[native]`). Primary path plays the buffer; WAV export is optional and does not need numpy:
 
 ```python
 from torq import Clock, Time, ms, spork
-from torq.audio import AudioEngine, write_wav
+from torq.audio import AudioEngine, play_buf, write_wav
 
 engine = AudioEngine(48_000)
 osc = engine.SinOsc(440)
@@ -100,7 +100,11 @@ def laddu_meow():
 with clock:
     spork(laddu_meow)
 buf = engine.render_while(clock, until=Time(0) + 600 * ms)
-write_wav("beep.wav", buf, engine.sample_rate)
+try:
+    play_buf(buf, engine.sample_rate)  # hear Laddu when a device exists
+except RuntimeError:
+    pass  # headless host — no PortAudio output device
+write_wav("beep.wav", buf, engine.sample_rate)  # optional file export
 ```
 
 ## Next

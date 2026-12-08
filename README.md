@@ -64,11 +64,11 @@ clock.run()
 # hits at 0, 0.5s, 1s, 1.5s
 ```
 
-Laddu’s polite meow on the same clock (needs `_audio` from a wheel or `torqpy[native]`):
+Laddu’s polite meow on the same clock (needs `_audio` from a wheel or `torqpy[native]`). Play is primary; WAV export is optional and does not need numpy:
 
 ```python
 from torq import Clock, Time, ms, spork
-from torq.audio import AudioEngine, write_wav
+from torq.audio import AudioEngine, play_buf, write_wav
 
 engine = AudioEngine(48_000)
 osc = engine.SinOsc(440)
@@ -86,6 +86,10 @@ def laddu_meow():
 with clock:
     spork(laddu_meow)
 buf = engine.render_while(clock, until=Time(0) + 600 * ms)
+try:
+    play_buf(buf, engine.sample_rate)
+except RuntimeError:
+    pass  # no output device
 write_wav("beep.wav", buf, engine.sample_rate)
 ```
 
@@ -97,7 +101,7 @@ write_wav("beep.wav", buf, engine.sample_rate)
 | **Ergonomics** | `with clock:`, `now`, `wait`, `~d`, `t ^ d`, `Pat` / `p["x-x-"]`, `@shred` | Context-local clock; patterns; unary `+` spork |
 | **Shared values / events** | `Shared` / `clock.shared()` | Thin typed keys + emit/once on the logical clock (not a PySim capacity Store) |
 | **Shared patching** | `Flow`, `Node`, `Bound`; `>>`, `@` / `.on`, `.to`, `.send` | Clock/engine bind + explicit handoff/fan-out across domains |
-| **Audio / synth** | `torq.audio.AudioEngine` | In-process UGens + embedded STK (Clarinet…Saxofony, Rhodey/BeeThree FM, ModalBar with `controlChange`, NRev, JCRev, PRCRev, Chorus) on torq.py’s sample clock; `*` gain / `<<` sink patch; offline WAV; optional PortAudio |
+| **Audio / synth** | `torq.audio.AudioEngine` | In-process UGens + embedded STK (Clarinet…Saxofony, Rhodey/BeeThree FM, ModalBar with `controlChange`, NRev, JCRev, PRCRev, Chorus) on torq.py’s sample clock; `*` gain / `<<` sink patch; `play_buf` / offline `write_wav` (no numpy required); optional PortAudio |
 | **MIDI / DMX cues** | `torq.cues.CueSchedule`; `\|` lane tags | Note/CC/program/bend/aftertouch/poly aftertouch/sysex/DMX stamps; `(midi.note(…) \| ch(n)) >> cues` / `(dmx.cue(…) \| u(n)) >> cues`; deterministic `events()`; SMF export (optional `mido`); stub / `mido` / composite sinks |
 | **Sim ticks** | `SimClock(dt)` | Fixed-timestep `step` / accumulator `frame` + `set_dt` / hook `priority` / `pause` / `timescale` / `reset` / `clear_hooks` / `lerp`; `%` grid quantize via `tick(n)` / `sim.grid(n)`; replay-stable |
 | **Lab protocols** | `torq.lab.Protocol` / `Session`; `sensor` / `metric` | Stimuli, DAQ windows, planned `inject` steps, multi-trial sessions with shuffle / ISI jitter; JSON-safe Timeline/session export + Session CSV; `.probe()` / `.mark()` handles (no `%`); stubs |
