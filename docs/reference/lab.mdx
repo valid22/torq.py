@@ -49,18 +49,36 @@ Lab handle `.mark(name, *, when=None, payload=None)` annotates a probed sensor/m
 ## Example
 
 ```python
-from torq import Clock, Protocol, Session, Stimulus, Window, ms, second
-from torq import StubDriver, StubDAQ
+from torq import Clock, Protocol, Session, ms, second
+from torq import StubDriver, StubDAQ, dumps_session_csv
 
-proto = Protocol(driver=StubDriver(), daq=StubDAQ())
-proto.window(Window(channels=("ai0",), rate=1000), at=0 * second, dur=200 * ms)
-proto.stimulus(Stimulus(onset=50 * ms, dur=20 * ms, payload="flash"))
-proto.inject({"ao0": 1.0}, at=50 * ms)
+proto = (
+    Protocol("flash-trial")
+    .window(
+        "adc",
+        duration=200 * ms,
+        start=0 * second,
+        channels=("ai0",),
+        rate=1000,
+        advance=False,
+    )
+    .stimulus(
+        "flash",
+        duration=20 * ms,
+        onset=50 * ms,
+        payload="flash",
+        advance=False,
+    )
+    .inject({"ai0": 1.0}, at=50 * ms, window="adc")
+    .wait(200 * ms)
+)
 
 timeline = proto.plan()
 clock = Clock()
+driver = StubDriver()
+daq = StubDAQ(sample_rate=1000)
 session = Session(proto, isi=100 * ms)
-session.run(clock, trials=3, shuffle=True, seed=0)
+session.run(clock, trials=3, driver=driver, daq=daq, shuffle=True, seed=0)
 csv_text = dumps_session_csv(session)
 session.to_csv("trials.csv")  # or a text file object
 ```
