@@ -63,7 +63,6 @@ XFAIL_EXAMPLES: dict[str, str] = {
     "docs/torq-lab.md::9": "lab: continuation assumes prior `session`",
     "docs/torq-lab.md::10": "lab: continuation assumes prior `clock`",
     "docs/torq-lab.md::12": "lab: continuation assumes prior `clock`",
-    "docs/reference/lab.mdx::1": "lab: Protocol(driver=...) docs/API mismatch",
 }
 
 
