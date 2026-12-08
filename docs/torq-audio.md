@@ -47,7 +47,9 @@ Sample-accurate UGens on the strongly timed language. Timing API from [strongly-
 - Connect with shared patching: `>>` / `.to()` / `.send(...)` / `@` / `.on(...)`
 - Audio sugar: `(osc * 0.3) >> dac` inserts a `Gain`; `dac << (noise * 0.05)` patches into an `AudioSink` (`dac` / `blackhole` only). Prefer one patch direction per line. `~` wait tokens stay on durations.
 - Offline: `render` / `render_dur` / `render_while` — mono `(N,)` or stereo `(N, 2)`
-- Live: PortAudio blocking output via `start` / `play` / `play_while` / `stop`
+- Live: PortAudio blocking output via `start` / `play` / `play_buf` / `play_while` / `stop`
+- `play_buf(samples, sample_rate=…)` — play an already-rendered float buffer (clear `RuntimeError` with no device)
+- `write_wav` uses the stdlib when numpy is absent (plain `pip install torqpy` is enough for WAV export)
 - `has_output_device()` — False when the host has no default output device
 
 ## Shared patching on UGens
@@ -58,7 +60,7 @@ and a metering tap:
 
 ```python
 from torq import Clock, Time, ms, spork
-from torq.audio import AudioEngine, write_wav
+from torq.audio import AudioEngine, play_buf, write_wav
 
 engine = AudioEngine(48_000)
 osc = engine.SinOsc(440)
@@ -80,6 +82,10 @@ def laddu_meow():
 with clock:
     spork(laddu_meow)
 buf = engine.render_while(clock, until=Time(0) + 600 * ms)
+try:
+    play_buf(buf, engine.sample_rate)
+except RuntimeError:
+    pass
 write_wav("beep.wav", buf, engine.sample_rate)
 ```
 

@@ -6,7 +6,7 @@ description: "AudioEngine, UGens, STK instruments/effects, offline render, and l
 Requires built `torq._audio` (PyPI binary wheel, or `TORQ_NATIVE=1 pip install 'torqpy[native]'`).
 
 ```python
-from torq.audio import AudioEngine, write_wav, has_output_device
+from torq.audio import AudioEngine, play_buf, write_wav, has_output_device
 ```
 
 ## `AudioEngine`
@@ -22,7 +22,8 @@ from torq.audio import AudioEngine, write_wav, has_output_device
 | `.render(n)` / `.render_dur(dur)` | Offline buffers — mono `(N,)` or stereo `(N, 2)` |
 | `.render_while(clock, until=Time)` | Interleave shreds + offline render |
 | `.play_while(clock, until=Time)` | Same with PortAudio stream |
-| `.start()` / `.stop()` / `.play(n)` | Live device I/O |
+| `.start()` / `.stop()` / `.play(n)` | Live device I/O (render `n` from the graph) |
+| `.play_buf(samples)` | Play an already-rendered float buffer |
 | `.has_output_device()` | Default output present? |
 
 ## UGen conventions
@@ -45,14 +46,15 @@ Torque owns the audio clock: STK is embedded in the native graph. Do not use scs
 
 | Function | Meaning |
 | --- | --- |
-| `write_wav(path, samples, sample_rate=48000)` | Mono or stereo float → 16-bit PCM WAV |
+| `play_buf(samples, sample_rate=48000)` | Play mono/stereo float buffer via PortAudio (blocking) |
+| `write_wav(path, samples, sample_rate=48000)` | Mono or stereo float → 16-bit PCM WAV (stdlib; numpy optional) |
 | `has_output_device()` | Process-wide PortAudio default output check |
 
 ## Example
 
 ```python
 from torq import Clock, Time, ms, spork
-from torq.audio import AudioEngine, write_wav
+from torq.audio import AudioEngine, play_buf, write_wav
 
 engine = AudioEngine(48_000)
 osc = engine.SinOsc(440)
@@ -70,9 +72,13 @@ def laddu_meow():
 with clock:
     spork(laddu_meow)
 buf = engine.render_while(clock, until=Time(0) + 600 * ms)
+try:
+    play_buf(buf, engine.sample_rate)
+except RuntimeError:
+    pass
 write_wav("beep.wav", buf, engine.sample_rate)
 ```
 
 <Note>
-  Headless VMs often have no output device — check `has_output_device()` before `play_while` / live `start`.
+  Headless VMs often have no output device — `play_buf` / `play_while` / live `start` raise a clear `RuntimeError`, or check `has_output_device()` first. `write_wav` works offline without numpy.
 </Note>

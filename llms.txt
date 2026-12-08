@@ -36,7 +36,7 @@ from torq.cues import CueSchedule, StubBackend, MidoBackend, CompositeBackend, h
 from torq.cues import midi, dmx, ch, u, note  # | lane tags
 from torq.lab import Protocol, Session, Stimulus, Window, StubDriver, StubDAQ, dumps_timeline, loads_timeline, dumps_session_csv
 from torq.lab import sensor, metric, engine, LabEngine
-from torq.audio import AudioEngine, write_wav, has_output_device
+from torq.audio import AudioEngine, play_buf, write_wav, has_output_device
 ```
 
 ## Mental model
@@ -109,7 +109,7 @@ User: “Two concurrent pulses, then a beep.”
 
 ```python
 from torq import Clock, Time, ms, spork
-from torq.audio import AudioEngine, write_wav
+from torq.audio import AudioEngine, play_buf, write_wav
 
 engine = AudioEngine(48_000)
 osc = engine.SinOsc(440)
@@ -129,6 +129,10 @@ with clock:
     spork(lambda: pulse(100, "junnu"))
     spork(lambda: pulse(150, "Laddu"))
 buf = engine.render_while(clock, until=Time(0) + 1200 * ms)
+try:
+    play_buf(buf, engine.sample_rate)
+except RuntimeError:
+    pass
 write_wav("pulses.wav", buf, engine.sample_rate)
 ```
 

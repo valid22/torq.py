@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <new>
 #include <string>
 #include <vector>
@@ -1551,6 +1552,61 @@ static PyObject* engine_play(Engine* self, PyObject* args) {
     Py_RETURN_NONE;
 }
 
+static PyObject* engine_play_buffer(Engine* self, PyObject* args) {
+    Py_buffer view;
+    if (!PyArg_ParseTuple(args, "y*", &view)) {
+        return nullptr;
+    }
+    if (view.len == 0) {
+        PyBuffer_Release(&view);
+        Py_RETURN_NONE;
+    }
+    if (view.itemsize != 1) {
+        PyBuffer_Release(&view);
+        PyErr_SetString(PyExc_TypeError, "play_buffer expects a contiguous bytes-like float32 buffer");
+        return nullptr;
+    }
+    const Py_ssize_t frame_bytes =
+        static_cast<Py_ssize_t>(self->channels) * static_cast<Py_ssize_t>(sizeof(float));
+    if (frame_bytes <= 0 || view.len % frame_bytes != 0) {
+        PyBuffer_Release(&view);
+        PyErr_SetString(
+            PyExc_ValueError,
+            "play_buffer length must be an integer number of interleaved float32 frames");
+        return nullptr;
+    }
+    const long long n = static_cast<long long>(view.len / frame_bytes);
+    if (n > (1LL << 22)) {
+        PyBuffer_Release(&view);
+        PyErr_SetString(PyExc_ValueError, "play_buffer block too large");
+        return nullptr;
+    }
+    if (ensure_stream(self) < 0) {
+        PyBuffer_Release(&view);
+        return nullptr;
+    }
+    // Copy so we can release the Python buffer before the blocking device wait.
+    std::vector<float> buf;
+    try {
+        buf.resize(static_cast<size_t>(n * self->channels));
+    } catch (const std::bad_alloc&) {
+        PyBuffer_Release(&view);
+        PyErr_NoMemory();
+        return nullptr;
+    }
+    std::memcpy(buf.data(), view.buf, static_cast<size_t>(view.len));
+    PyBuffer_Release(&view);
+    PaError err = paNoError;
+    Py_BEGIN_ALLOW_THREADS
+    err = Pa_WriteStream(self->stream, buf.data(), static_cast<unsigned long>(n));
+    Py_END_ALLOW_THREADS
+    if (err != paNoError && err != paOutputUnderflowed) {
+        PyErr_Format(PyExc_RuntimeError, "PortAudio write failed: %s", Pa_GetErrorText(err));
+        return nullptr;
+    }
+    Py_RETURN_NONE;
+}
+
 static PyMethodDef engine_methods[] = {
     {"sample_rate", reinterpret_cast<PyCFunction>(engine_sample_rate), METH_NOARGS, nullptr},
     {"channels", reinterpret_cast<PyCFunction>(engine_channels), METH_NOARGS, nullptr},
@@ -1614,6 +1670,7 @@ static PyMethodDef engine_methods[] = {
     {"start", reinterpret_cast<PyCFunction>(engine_start), METH_NOARGS, nullptr},
     {"stop", reinterpret_cast<PyCFunction>(engine_stop), METH_NOARGS, nullptr},
     {"play", reinterpret_cast<PyCFunction>(engine_play), METH_VARARGS, nullptr},
+    {"play_buffer", reinterpret_cast<PyCFunction>(engine_play_buffer), METH_VARARGS, nullptr},
     {nullptr, nullptr, 0, nullptr},
 };
 

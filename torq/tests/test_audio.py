@@ -1,18 +1,32 @@
 """Offline UGen render: determinism and timed parameter changes."""
 
+import builtins
 import tempfile
 import unittest
+import wave
+from array import array
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 
 from torq import Clock, Time, ms, second, spork
 
 try:
-    from torq.audio import AudioEngine, write_wav
+    from torq.audio import AudioEngine, play_buf, write_wav
 except ImportError:  # pragma: no cover - optional native extension
     AudioEngine = None
+    play_buf = None
     write_wav = None
+
+
+_REAL_IMPORT = builtins.__import__
+
+
+def _import_without_numpy(name, globals=None, locals=None, fromlist=(), level=0):
+    if name == "numpy" or name.startswith("numpy."):
+        raise ImportError("numpy blocked for test")
+    return _REAL_IMPORT(name, globals, locals, fromlist, level)
 
 
 def _zero():
@@ -107,6 +121,79 @@ class AudioRenderTest(unittest.TestCase):
             path = write_wav(Path(tmp) / "beep.wav", buf, 48_000)
             self.assertTrue(path.is_file())
             self.assertGreater(path.stat().st_size, 44)
+
+    def test_write_wav_stdlib_branch_without_numpy(self):
+        """Force the no-numpy path (memoryview / list / stereo pairs)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            mono = array("f", [0.0, 0.5, -0.5, 1.0, -1.0])
+            with mock.patch("builtins.__import__", _import_without_numpy):
+                path = write_wav(Path(tmp) / "mono.wav", mono, 48_000)
+            with wave.open(str(path), "rb") as wf:
+                self.assertEqual(wf.getnchannels(), 1)
+                self.assertEqual(wf.getsampwidth(), 2)
+                self.assertEqual(wf.getframerate(), 48_000)
+                self.assertEqual(wf.getnframes(), 5)
+
+            stereo_pairs = [(0.25, -0.25), (0.5, -0.5)]
+            with mock.patch("builtins.__import__", _import_without_numpy):
+                path2 = write_wav(Path(tmp) / "stereo.wav", stereo_pairs, 24_000)
+            with wave.open(str(path2), "rb") as wf:
+                self.assertEqual(wf.getnchannels(), 2)
+                self.assertEqual(wf.getnframes(), 2)
+
+            # Rendered float32 memoryview must not require a re-cast to "f".
+            raw = array("f", [0.1, -0.2, 0.3]).tobytes()
+            mv = memoryview(raw).cast("f")
+            with mock.patch("builtins.__import__", _import_without_numpy):
+                path3 = write_wav(Path(tmp) / "mv.wav", mv, 48_000)
+            self.assertGreater(path3.stat().st_size, 44)
+
+    def test_write_wav_render_while_without_numpy(self):
+        """Quickstart path: render_while → write_wav with numpy import blocked."""
+        engine = AudioEngine(48_000)
+        osc = engine.SinOsc(440)
+        env = engine.ADSR(0.01, 0.1, 0.3, 0.2)
+        osc >> env >> engine.Gain(0.35) >> engine.dac
+        clock = Clock(sample_rate=48_000)
+
+        def laddu_meow():
+            env.keyOn()
+            yield 50 * ms
+            env.keyOff()
+            yield 50 * ms
+
+        with clock:
+            spork(laddu_meow)
+        with mock.patch("builtins.__import__", _import_without_numpy):
+            buf = engine.render_while(clock, until=Time(0) + 100 * ms)
+            with tempfile.TemporaryDirectory() as tmp:
+                path = write_wav(Path(tmp) / "beep.wav", buf, engine.sample_rate)
+                self.assertGreater(path.stat().st_size, 44)
+
+    def test_write_wav_clear_error_on_bad_samples(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaisesRegex(TypeError, "write_wav could not encode"):
+                write_wav(Path(tmp) / "bad.wav", object(), 48_000)
+
+    def test_play_buf_api_and_no_device_error(self):
+        from torq.audio import has_output_device
+
+        engine = AudioEngine(48_000)
+        osc = engine.SinOsc(440)
+        osc >> engine.Gain(0.05) >> engine.dac
+        buf = engine.render(480)
+        available = has_output_device()
+        if available:
+            play_buf(buf, engine.sample_rate)
+            engine.play_buf(buf)
+        else:
+            with self.assertRaisesRegex(RuntimeError, "no PortAudio output device"):
+                play_buf(buf, engine.sample_rate)
+            with self.assertRaisesRegex(RuntimeError, "no PortAudio output device"):
+                engine.play_buf(buf)
+
+        with self.assertRaisesRegex(TypeError, "play_buf could not prepare"):
+            play_buf(object(), 48_000)
 
     def test_extension_does_not_call_python_or_sleep(self):
         # Offline fill must not call into Python or sleep wall-clock for musical time.
@@ -590,7 +677,7 @@ class AudioRenderTest(unittest.TestCase):
                 np.testing.assert_allclose(dry_buf, plain, atol=1e-5)
 
     def test_quickstart_laddu_meow_exact(self):
-        """Exact docs/quickstart “audio on the same clock” snippet — non-silent WAV."""
+        """Exact docs/quickstart “audio on the same clock” snippet — play + WAV."""
         engine = AudioEngine(48_000)
         osc = engine.SinOsc(440)
         env = engine.ADSR(0.01, 0.1, 0.3, 0.2)
@@ -611,6 +698,11 @@ class AudioRenderTest(unittest.TestCase):
         peak = float(np.max(np.abs(buf)))
         self.assertGreater(peak, 0.1)
         self.assertLess(float(abs(buf[0])), 0.02)
+
+        try:
+            play_buf(buf, engine.sample_rate)
+        except RuntimeError:
+            pass
 
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "beep.wav"

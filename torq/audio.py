@@ -729,6 +729,30 @@ class AudioEngine:
             raise TypeError("cannot play a non-integer sample count")
         self._raw.play(n_samples)
 
+    def play_buf(self, samples, *, channels: int | None = None) -> None:
+        """Play already-rendered float samples on this engine's PortAudio stream.
+
+        ``samples`` is mono ``(N,)`` or stereo ``(N, 2)`` (or interleaved float32
+        bytes). Channel count must match this engine when ``channels`` is omitted
+        and the layout is unambiguous. Raises ``RuntimeError`` with a clear
+        message when no output device is available.
+        """
+        try:
+            raw_f32, n_frames, n_channels = _float_samples_as_f32_bytes(samples, channels)
+        except (TypeError, ValueError, BufferError) as exc:
+            raise TypeError(
+                f"play_buf could not prepare samples ({type(exc).__name__}: {exc}); "
+                "expected mono (N,) or stereo (N, 2) float samples"
+            ) from exc
+        if n_channels != self.channels:
+            raise ValueError(
+                f"play_buf samples have {n_channels} channel(s) but engine has "
+                f"{self.channels}"
+            )
+        if n_frames == 0:
+            return
+        self._raw.play_buffer(raw_f32)
+
     def _time_samples(self, instant: Time) -> int:
         count = instant.seconds * self.sample_rate
         if count.denominator != 1:
@@ -739,34 +763,177 @@ class AudioEngine:
         return self._time_samples(end) - self._time_samples(start)
 
 
-def write_wav(path, samples, sample_rate: int = 48000) -> Path:
-    """Write mono ``(N,)`` or stereo ``(N, 2)`` float samples to 16-bit PCM WAV."""
-    path = Path(path)
+def _float_samples_as_f32_bytes(samples, channels: int | None = None) -> tuple[bytes, int, int]:
+    """Normalize mono ``(N,)`` / stereo ``(N, 2)`` floats to interleaved float32 bytes.
+
+    Returns ``(raw_f32, n_frames, n_channels)``. Uses numpy when installed; otherwise
+    stdlib ``array`` / ``memoryview`` (no required numpy dependency).
+    """
+    # Bytes / memoryview / array('f') are float32 buffers — never feed them to
+    # np.asarray(..., dtype=float32), which mis-parses byte strings.
+    if isinstance(samples, (bytes, bytearray, memoryview, array)):
+        return _float_samples_as_f32_bytes_stdlib(samples, channels)
+
     try:
         import numpy as np
-        data = np.asarray(samples, dtype=np.float32)
-        if data.ndim == 1:
-            channels = 1
-            flat = data
-        elif data.ndim == 2 and data.shape[1] == 2:
-            channels = 2
-            flat = data.reshape(-1)
-        else:
-            raise ValueError("samples must be shape (N,) or (N, 2)")
-        clipped = np.clip(flat, -1.0, 1.0)
-        pcm = (clipped * 32767.0).astype("<i2")
-        frames = pcm.tobytes()
     except ImportError:
-        mv = memoryview(samples).cast("f")
-        channels = 1
-        pcm = array("h", (max(-32767, min(32767, int(s * 32767.0))) for s in mv))
-        frames = pcm.tobytes()
-    with wave.open(str(path), "wb") as wf:
-        wf.setnchannels(channels)
-        wf.setsampwidth(2)
-        wf.setframerate(sample_rate)
-        wf.writeframes(frames)
+        return _float_samples_as_f32_bytes_stdlib(samples, channels)
+
+    data = np.asarray(samples, dtype=np.float32)
+    if data.ndim == 1:
+        n_channels = 1 if channels is None else int(channels)
+        if n_channels not in (1, 2):
+            raise ValueError("channels must be 1 or 2")
+        if n_channels == 2:
+            if data.size % 2 != 0:
+                raise ValueError("interleaved stereo samples length must be even")
+            flat = data
+            n_frames = data.size // 2
+        else:
+            flat = data
+            n_frames = data.size
+    elif data.ndim == 2 and data.shape[1] == 2:
+        n_channels = 2
+        flat = data.reshape(-1)
+        n_frames = int(data.shape[0])
+    else:
+        raise ValueError("samples must be shape (N,) or (N, 2)")
+    if channels is not None and int(channels) != n_channels:
+        raise ValueError(
+            f"channels={channels} does not match sample layout ({n_channels} channels)"
+        )
+    return flat.astype("<f4", copy=False).tobytes(), n_frames, n_channels
+
+def _as_float32_memoryview(samples) -> memoryview:
+    """Best-effort float32 view over bytes / memoryview / array('f') / numeric sequence."""
+    if isinstance(samples, memoryview):
+        mv = samples
+        if mv.format == "f" and mv.itemsize == 4:
+            if mv.ndim == 1:
+                return mv
+            return memoryview(mv.tobytes()).cast("f")
+        if mv.itemsize == 1 or mv.format in ("B", "b", "c"):
+            return mv.cast("f")
+        return memoryview(mv.tobytes()).cast("f")
+
+    if isinstance(samples, (bytes, bytearray)):
+        if len(samples) % 4 != 0:
+            raise ValueError("float32 sample buffer length must be a multiple of 4")
+        return memoryview(samples).cast("f")
+
+    if isinstance(samples, array) and samples.typecode == "f":
+        mv = memoryview(samples)
+        # array('f') views are already format "f"; re-casting f→f raises TypeError.
+        return mv if mv.format == "f" else mv.cast("f")
+
+    # Nested stereo sequence: [(L, R), ...] or [[L, R], ...]
+    if isinstance(samples, (list, tuple)) and samples and isinstance(samples[0], (list, tuple)):
+        flat = array("f")
+        for frame in samples:
+            if len(frame) != 2:
+                raise ValueError("samples must be shape (N,) or (N, 2)")
+            flat.append(float(frame[0]))
+            flat.append(float(frame[1]))
+        return memoryview(flat)
+
+    try:
+        flat = array("f", (float(s) for s in samples))
+    except TypeError as exc:
+        raise TypeError(
+            "samples must be mono floats, stereo pairs, or a float32 buffer"
+        ) from exc
+    return memoryview(flat)
+
+
+def _float_samples_as_f32_bytes_stdlib(
+    samples, channels: int | None = None
+) -> tuple[bytes, int, int]:
+    stereo_seq = (
+        isinstance(samples, (list, tuple))
+        and samples
+        and isinstance(samples[0], (list, tuple))
+    )
+    mv = _as_float32_memoryview(samples)
+    n = len(mv)
+    if stereo_seq:
+        n_channels = 2
+        n_frames = n // 2
+    elif channels is None:
+        n_channels = 1
+        n_frames = n
+    else:
+        n_channels = int(channels)
+        if n_channels not in (1, 2):
+            raise ValueError("channels must be 1 or 2")
+        if n_channels == 2:
+            if n % 2 != 0:
+                raise ValueError("interleaved stereo samples length must be even")
+            n_frames = n // 2
+        else:
+            n_frames = n
+    return mv.tobytes(), n_frames, n_channels
+
+
+def _pcm16_frames_from_f32(raw_f32: bytes) -> bytes:
+    mv = memoryview(raw_f32).cast("f")
+    pcm = array(
+        "h",
+        (max(-32767, min(32767, int(s * 32767.0))) for s in mv),
+    )
+    return pcm.tobytes()
+
+
+def write_wav(
+    path, samples, sample_rate: int = 48000, *, channels: int | None = None
+) -> Path:
+    """Write mono ``(N,)`` or stereo ``(N, 2)`` float samples to 16-bit PCM WAV.
+
+    Works with the stdlib only (``wave`` + ``array``/``memoryview``) when numpy is
+    absent. numpy remains optional for callers that already use it.
+    """
+    path = Path(path)
+    try:
+        raw_f32, _n_frames, n_channels = _float_samples_as_f32_bytes(samples, channels)
+        frames = _pcm16_frames_from_f32(raw_f32)
+    except (TypeError, ValueError, BufferError) as exc:
+        raise TypeError(
+            f"write_wav could not encode samples ({type(exc).__name__}: {exc}); "
+            "expected mono (N,) or stereo (N, 2) float samples"
+        ) from exc
+    try:
+        with wave.open(str(path), "wb") as wf:
+            wf.setnchannels(n_channels)
+            wf.setsampwidth(2)
+            wf.setframerate(int(sample_rate))
+            wf.writeframes(frames)
+    except OSError as exc:
+        raise OSError(f"write_wav could not write {path}: {exc}") from exc
     return path
+
+
+def play_buf(
+    samples,
+    sample_rate: int = 48000,
+    *,
+    channels: int | None = None,
+) -> None:
+    """Play mono/stereo float samples through PortAudio (blocking).
+
+    Raises ``RuntimeError`` when no default output device is available (typical on
+    headless CI). numpy is not required.
+    """
+    try:
+        raw_f32, n_frames, n_channels = _float_samples_as_f32_bytes(samples, channels)
+    except (TypeError, ValueError, BufferError) as exc:
+        raise TypeError(
+            f"play_buf could not prepare samples ({type(exc).__name__}: {exc}); "
+            "expected mono (N,) or stereo (N, 2) float samples"
+        ) from exc
+    eng = AudioEngine(int(sample_rate), n_channels)
+    try:
+        eng.play_buf(raw_f32, channels=n_channels)
+    finally:
+        eng.stop()
 
 
 def has_output_device() -> bool:
