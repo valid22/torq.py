@@ -187,6 +187,8 @@ class AudioRenderTest(unittest.TestCase):
             play_buf(buf, engine.sample_rate)
             engine.play_buf(buf)
         else:
+            # Headless CI may fail Pa_Initialize or report paNoDevice — both map
+            # to the same public "no PortAudio output device" message.
             with self.assertRaisesRegex(RuntimeError, "no PortAudio output device"):
                 play_buf(buf, engine.sample_rate)
             with self.assertRaisesRegex(RuntimeError, "no PortAudio output device"):

@@ -751,7 +751,10 @@ class AudioEngine:
             )
         if n_frames == 0:
             return
-        self._raw.play_buffer(raw_f32)
+        try:
+            self._raw.play_buffer(raw_f32)
+        except RuntimeError as exc:
+            _reraise_live_audio_unavailable(exc)
 
     def _time_samples(self, instant: Time) -> int:
         count = instant.seconds * self.sample_rate
@@ -909,6 +912,15 @@ def write_wav(
     except OSError as exc:
         raise OSError(f"write_wav could not write {path}: {exc}") from exc
     return path
+
+
+def _reraise_live_audio_unavailable(exc: BaseException) -> None:
+    """Normalize PortAudio open/init failures into one clear RuntimeError."""
+    detail = str(exc).strip() or type(exc).__name__
+    raise RuntimeError(
+        "no PortAudio output device (live audio unavailable on this host); "
+        f"detail: {detail}"
+    ) from exc
 
 
 def play_buf(
