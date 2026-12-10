@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "torqpy"
 version = "0.4.2"
-description = "torq.py — strongly timed concurrent Python with an optional embedded audio graph"
+description = "torq.py - Strongly timed concurrent Python on one logical clock: audio, MIDI/DMX, sim, and lab."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "Apache-2.0"
